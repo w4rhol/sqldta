@@ -1,4 +1,4 @@
-*! version 1.4.0 23dec2026
+*! version 1.4.1 23dec2026
 program define sqldta, rclass
 	version 16
 
@@ -225,33 +225,20 @@ program define sqldta, rclass
 		_sqldta_select `"`unicode'"' "`cols'" `"`source'"' "unicode()"
 		local upos `r(positions)'
 	}
-	_sqldta_selectlist "`positions'" "`names'" "`cols'" "`sqltypes'" ///
-		"`maxlens'" "`precs'" "`scales'" "`upos'" `dttext'
-	local select `"`r(select)'"'
-	local expr = r(expr)
-	local unicols `r(unicode)'
+	* Sets the locals select, the column list, expr, which is 1 if any column is
+	* sent as an expression, and unicols, the names of the columns sent as
+	* Unicode
+	mata: _sqldta_sellist(st_local("names"), st_local("positions"), st_local("upos"), ///
+		st_local("cols"), st_local("sqltypes"), st_local("maxlens"), st_local("precs"), `dttext')
 	if `"`sqlselect'"' == "" & !`expr' & (`nlinks' > 0 | `mainall') local select *
 
 	* Linked tables are joined in SQL, inside a derived table, so that the
-	* column list, the filter and sqlrand() apply to the joined table
+	* column list and the filter apply to the joined table
 	local from `"`qmain'"'
 	if `nlinks' > 0 {
-		local inner
-		local sep
-		if `mainall' {
-			local inner m.*
-			local sep ", "
-		}
-		local j 0
-		foreach c of local cols {
-			local ++j
-			local o : word `j' of `owners'
-			if `o' == 0 & `mainall' continue
-			if `o' == 0 local alias m
-			else local alias l`o'
-			local inner `inner'`sep'`alias'.[`c']
-			local sep ", "
-		}
+		* Sets the locals inner, the column list of the derived table, and
+		* mcols, the columns of the main table alone
+		mata: _sqldta_joinlist(st_local("cols"), st_local("owners"), `mainall')
 		local joins
 		forvalues i = 1/`nlinks' {
 			local k : word `i' of `lkeys'
@@ -274,15 +261,55 @@ program define sqldta, rclass
 		else local where `"(`sqlwhere')"'
 	}
 
-	_sqldta_sql `"`from'"' `"`select'"' `"`where'"' "`sqlrand'"
-	local sql `"`r(sql)'"'
-
 	* Only 1:1 links are supported, so a key that repeats in a linked table
 	* stops the command before any data are loaded
 	forvalues i = 1/`nlinks' {
 		_sqldta_keycheck `"`server'"' `"`database'"' `"`qlink`i''"' "`link`i''" ///
 			"`: word `i' of `lkeys''"
 	}
+
+	* sqlrand() on a split table. SQL Server sorts rows in a work table, whose
+	* rows can have at most 8,094 bytes, and the joined rows of wide tables are
+	* longer (test 232 in the log of ef9d92f), so the sample is drawn before the
+	* linked tables are joined to it. A 1:1 link adds no rows and removes none,
+	* so the sample is the same. If the key names each row of the main table,
+	* the server sorts the values of the key alone and finds the rows by them;
+	* otherwise it sorts the rows of the main table. A filter can use columns of
+	* the linked tables, so with one the sample is drawn from the joined table,
+	* of which the sort still holds only the key or the main table's columns.
+	* A hash join can keep rows in a work table as well. With one linked table
+	* those are rows of one table. With more, a row joined already could be
+	* among them, so the linked rows are looked up for each row of the sample
+	* with OUTER APPLY and TOP (1). SQL Server has no rule that turns that form
+	* into another kind of join, so it uses nested loops, which keep no rows.
+	local top `sqlrand'
+	if `nlinks' > 0 & "`sqlrand'" != "" {
+		local pool `"`qmain'"'
+		if `"`where'"' != "" local pool `"`from'"'
+		local k : word 1 of `lkeys'
+		_sqldta_keyunique `"`server'"' `"`database'"' `"`qmain'"' `"`dataschema'.`dataset'"' "`k'"
+		if r(unique) {
+			_sqldta_sql `"`pool'"' "[`k']" `"`where'"' "`sqlrand'"
+			local sample `"(`r(sql)') AS s INNER JOIN `qmain' AS m ON m.[`k'] = s.[`k']"'
+		}
+		else {
+			_sqldta_sql `"`pool'"' "`mcols'" `"`where'"' "`sqlrand'"
+			local sample `"(`r(sql)') AS m"'
+		}
+		if `nlinks' > 1 {
+			local joins
+			forvalues i = 1/`nlinks' {
+				local k : word `i' of `lkeys'
+				local joins `joins' OUTER APPLY (SELECT TOP (1) * FROM `qlink`i'' AS x WHERE x.[`k'] = m.[`k']) AS l`i'
+			}
+		}
+		local from `"(SELECT `inner' FROM `sample' `joins') AS t"'
+		local where
+		local top
+	}
+
+	_sqldta_sql `"`from'"' `"`select'"' `"`where'"' "`top'"
+	local sql `"`r(sql)'"'
 
 	* Data. A frame that exists is cleared here, which clear allows if it holds
 	* data, because odbc load ignores a clear written after a very long exec()
@@ -689,103 +716,8 @@ program define _sqldta_columns, rclass
 	return scalar rc = `rc'
 	if `rc' exit
 
-	local nlinks : word count `keys'
-	forvalues o = 0/`nlinks' {
-		local cnt`o' 0
-		local keyin`o' 0
-	}
-	local reserved _all _b byte _coef _cons double float if in int long _n _N _pi _pred _rc _skip strL using with
-
-	local cols
-	local lcols
-	local kinds
-	local sqltypes
-	local maxlens
-	local precs
-	local scales
-	local owners
-	local lall
-	local lmain
-	local invalid
-	local isep
-	local dupcols
-	local dupowners
-	local mainall 1
-
-	frame `f': local n = _N
-	forvalues i = 1/`n' {
-		frame `f' {
-			local o = tableorder[`i']
-			local c = COLUMN_NAME[`i']
-			local t = ustrlower(DATA_TYPE[`i'])
-			local ml = MAX_LENGTH[`i']
-			local pr = PREC[`i']
-			local sc = SCALE[`i']
-		}
-		if "`t'" == "" local t unknown
-		local ++cnt`o'
-		local lc = ustrlower(`"`c'"')
-
-		if `o' > 0 {
-			local k : word `o' of `keys'
-			if `"`lc'"' == ustrlower("`k'") {
-				local keyin`o' 1
-				continue
-			}
-		}
-
-		local ok = ustrregexm(`"`c'"', "^[\p{L}_][\p{L}\p{N}_]{0,31}$")
-		if `ok' {
-			if `: list posof `"`c'"' in reserved' | ustrregexm(`"`c'"', "^str[0-9]+$") local ok 0
-		}
-		if !`ok' {
-			local invalid `"`invalid'`isep'`c'"'
-			local isep ", "
-			if `o' == 0 local mainall 0
-			continue
-		}
-
-		local lall `lall' `lc'
-		if `o' == 0 local lmain `lmain' `lc'
-		if `: list lc in lcols' {
-			if `o' > 0 {
-				local dupcols `dupcols' `c'
-				local dupowners `dupowners' `o'
-			}
-			continue
-		}
-
-		* text and ntext are other, because SQL Server cannot compare them
-		* with = or pass them to LOWER(), which the if qualifier needs
-		if inlist("`t'", "char", "varchar", "nchar", "nvarchar", "sysname") local kind str
-		else if "`t'" == "date" local kind date
-		else if inlist("`t'", "datetime", "datetime2", "smalldatetime", "datetimeoffset") local kind dt
-		else if "`t'" == "time" local kind time
-		else if inlist("`t'", "tinyint", "smallint", "int", "bigint", "bit", "decimal", "numeric", "float", "real") ///
-			| inlist("`t'", "money", "smallmoney") local kind num
-		else local kind other
-
-		local cols `cols' `c'
-		local lcols `lcols' `lc'
-		local kinds `kinds' `kind'
-		local sqltypes `sqltypes' `t'
-		local maxlens `maxlens' `ml'
-		local precs `precs' `pr'
-		local scales `scales' `sc'
-		local owners `owners' `o'
-	}
-
-	local counts
-	local nokey
-	local nokeymain
-	forvalues o = 0/`nlinks' {
-		local counts `counts' `cnt`o''
-		if `o' > 0 {
-			local lk = ustrlower("`: word `o' of `keys''")
-			if !`: list lk in lmain' local nokeymain `nokeymain' `o'
-			if !`keyin`o'' local nokey `nokey' `o'
-		}
-	}
+	* Reads the rows and sets the locals returned here
+	frame `f': mata: _sqldta_colprep(st_local("keys"))
 
 	return local cols `cols'
 	return local kinds `kinds'
@@ -815,188 +747,20 @@ program define _sqldta_select, rclass
 	version 16
 	args spec cols object opt
 
-	local spec : subinstr local spec "," " ", all
-	local lcols
-	foreach c of local cols {
-		local lcols `lcols' `=ustrlower("`c'")'
+	* Sets the locals names and positions, and fail: 1 or 2 if the element tok
+	* of spec, with or without a wildcard, matches no column, otherwise 0
+	mata: _sqldta_pick(st_local("spec"), st_local("cols"))
+	if `fail' == 1 {
+		display as error `"`opt': no column of `object' matches `tok'"'
+		exit 111
 	}
-
-	local names
-	local lnames
-	local positions
-	foreach tok of local spec {
-		local ltok = ustrlower(`"`tok'"')
-		if strpos(`"`tok'"', "*") | strpos(`"`tok'"', "?") {
-			local found 0
-			local j 0
-			foreach c of local cols {
-				local ++j
-				local lc : word `j' of `lcols'
-				if strmatch("`lc'", `"`ltok'"') {
-					local found 1
-					if !`: list lc in lnames' {
-						local names `names' `c'
-						local lnames `lnames' `lc'
-						local positions `positions' `j'
-					}
-				}
-			}
-			if !`found' {
-				display as error `"`opt': no column of `object' matches `tok'"'
-				exit 111
-			}
-		}
-		else {
-			local pos : list posof `"`ltok'"' in lcols
-			if `pos' == 0 {
-				display as error `"`opt': column `tok' not found in `object'"'
-				exit 111
-			}
-			if !`: list ltok in lnames' {
-				local names `names' `tok'
-				local lnames `lnames' `ltok'
-				local positions `positions' `pos'
-			}
-		}
+	if `fail' == 2 {
+		display as error `"`opt': column `tok' not found in `object'"'
+		exit 111
 	}
 
 	return local names `names'
 	return local positions `positions'
-end
-
-
-* Builds the SQL column list for the columns at positions in cols, loaded
-* under names. Each column is bracketed, and aliased when its name is loaded
-* in another case; a column whose type odbc load mishandles is sent as the
-* expression from _sqldta_colexpr, aliased to its name. The char, varchar and
-* text columns at positions upos are sent as Unicode, and dttext is 1 when
-* date-times are sent as text. Returns r(select), r(expr), which is 1 if any
-* column is sent as an expression, and r(unicode), the names of the columns
-* sent as Unicode.
-program define _sqldta_selectlist, rclass
-	version 16
-	args positions names cols sqltypes maxlens precs scales upos dttext
-
-	local select
-	local sep
-	local expr 0
-	local unicode
-	local j 0
-	foreach pos of local positions {
-		local ++j
-		local n : word `j' of `names'
-		local c : word `pos' of `cols'
-		local t : word `pos' of `sqltypes'
-		local uni : list pos in upos
-		_sqldta_colexpr "`t'" "`: word `pos' of `maxlens''" ///
-			"`: word `pos' of `precs''" "`: word `pos' of `scales''" "[`c']" `uni' `dttext'
-		if `"`r(expr)'"' != "" {
-			local select `select'`sep'`r(expr)' AS [`n']
-			local expr 1
-		}
-		else if "`c'" == "`n'" local select `select'`sep'[`c']
-		else local select `select'`sep'[`c'] AS [`n']
-		if `uni' & inlist("`t'", "char", "varchar", "text") local unicode `unicode' `n'
-		local sep ", "
-	}
-
-	return local select `"`select'"'
-	return local unicode `unicode'
-	return scalar expr = `expr'
-end
-
-
-* Returns r(expr), the expression that sends a column of SQL type t, with
-* max_length len, precision prec and scale scale, in a form that odbc load
-* reads correctly, or nothing if the column can be sent as it is. ref is the
-* bracketed column name; uni is 1 when the column is named in unicode(), and
-* dttext is 1 when the site global SQLDTA_DTTEXT asks for date-times as text.
-*   - Date-times as a number of milliseconds since 01jan1960, which odbc load
-*     reads as a double and _sqldta_convert formats as %tc. The number is the
-*     value of the earlier method, the text of 23 characters that
-*     CONVERT(..., 121) gives: datetime in its steps of 1/300 of a second
-*     (.000, .003, .007), digits below the millisecond cut, not rounded, and
-*     datetime2 and datetimeoffset values before 01jan0100 missing. It is
-*     computed without that text, which cost more than the load itself on
-*     tables with several date-time columns (profile of 20 Oct 2026, at
-*     archive fb4b871). For datetime2, and datetimeoffset as its clock time as stored,
-*     DATEDIFF by millisecond counts the millisecond boundaries passed since
-*     midnight, which cuts the digits below the millisecond. A datetime is
-*     stored as two 4-byte integers, the days since 01jan1900 and the ticks of
-*     1/300 of a second since midnight; (ticks * 10 + 1) / 3, in integers,
-*     rounds each tick to the nearest millisecond, as SQL Server shows it,
-*     whatever the compatibility level (DATEDIFF by millisecond would count
-*     .00667 s as 6 from level 130). Every value is a whole number below 2^53,
-*     which a double holds exactly. With dttext, the text itself is sent and
-*     _sqldta_convert converts it with clock(). odbc load drops the
-*     milliseconds itself.
-*   - time as milliseconds since midnight; odbc load skips time columns.
-*   - uniqueidentifier, xml, hierarchyid, geography, geometry and sql_variant
-*     as text, and the binary types as hexadecimal text, 0x...
-*   - char, varchar and text as they are, so that characters outside ASCII
-*     arrive as the bytes of the column's code page; char without its
-*     trailing padding. Those named in unicode() as Unicode, so that such
-*     characters arrive as valid UTF-8, which costs time (benchmark of 19 Oct
-*     2026). nchar without its trailing padding.
-*   - decimal and numeric with precision over 15 as text, which
-*     _sqldta_convert converts itself: the legacy "SQL Server" driver rounds
-*     them to about 15 significant digits, where ODBC Driver 18 gives the
-*     nearest double.
-program define _sqldta_colexpr, rclass
-	version 16
-	args t len prec scale ref uni dttext
-	if "`uni'" == "" local uni 0
-	if "`dttext'" == "" local dttext 0
-
-	local e
-	if inlist("`t'", "datetime", "datetime2", "smalldatetime", "datetimeoffset") {
-		local x `ref'
-		if "`t'" == "datetimeoffset" local x CAST(`ref' AS datetime2(7))
-		if `dttext' local e CONVERT(varchar(23), `x', 121)
-		else if "`t'" == "datetime" {
-			local e CAST(DATEDIFF(day, CAST('19600101' AS datetime), `x') AS float) * 86400000 ///
-				+ (CAST(SUBSTRING(CAST(`x' AS binary(8)), 5, 4) AS int) * 10 + 1) / 3
-		}
-		else {
-			if "`t'" == "smalldatetime" local x CAST(`ref' AS datetime2(7))
-			local e CAST(DATEDIFF(day, CAST('19600101' AS datetime2(7)), `x') AS float) * 86400000 ///
-				+ DATEDIFF(millisecond, CAST(CAST(`x' AS date) AS datetime2(7)), `x')
-			if inlist("`t'", "datetime2", "datetimeoffset") {
-				local e CASE WHEN `x' >= CAST(N'0100-01-01' AS datetime2) THEN `e' END
-			}
-		}
-	}
-	else if "`t'" == "time" {
-		local e DATEDIFF(millisecond, CAST('00:00:00' AS time), `ref')
-	}
-	else if inlist("`t'", "char", "varchar") {
-		if `uni' {
-			if `len' > 0 & `len' <= 4000 local e CONVERT(nvarchar(`len'), `ref')
-			else local e CONVERT(nvarchar(max), `ref')
-			if "`t'" == "char" local e RTRIM(`e')
-		}
-		else if "`t'" == "char" local e RTRIM(`ref')
-	}
-	else if "`t'" == "nchar" local e RTRIM(`ref')
-	else if "`t'" == "text" {
-		if `uni' local e CONVERT(nvarchar(max), `ref')
-	}
-	else if "`t'" == "xml" local e CONVERT(nvarchar(max), `ref')
-	else if "`t'" == "uniqueidentifier" local e CONVERT(char(36), `ref')
-	else if "`t'" == "hierarchyid" local e `ref'.ToString()
-	else if inlist("`t'", "geography", "geometry") local e `ref'.STAsText()
-	else if "`t'" == "sql_variant" local e CONVERT(nvarchar(4000), `ref')
-	else if inlist("`t'", "binary", "varbinary") {
-		if `len' > 0 & 2 * `len' + 2 <= 8000 local e CONVERT(varchar(`=2 * `len' + 2'), `ref', 1)
-		else local e CONVERT(varchar(max), CAST(`ref' AS varbinary(max)), 1)
-	}
-	else if "`t'" == "image" local e CONVERT(varchar(max), CAST(`ref' AS varbinary(max)), 1)
-	else if "`t'" == "timestamp" local e CONVERT(varchar(18), CAST(`ref' AS binary(8)), 1)
-	else if inlist("`t'", "decimal", "numeric") {
-		if `prec' > 15 local e CONVERT(varchar(41), `ref')
-	}
-
-	return local expr `"`e'"'
 end
 
 
@@ -1039,27 +803,29 @@ program define _sqldta_keycheck
 end
 
 
+* Looks whether the key of the main table names each of its rows, for sqlrand()
+* on a split table. Returns r(unique), 1 if every row has a key and no key
+* repeats.
+program define _sqldta_keyunique, rclass
+	version 16
+	args server database qmain object key
+
+	tempname f
+	frame create `f'
+	local sql SELECT COUNT(*) AS others FROM (SELECT TOP (1) [`key'] AS k FROM `qmain' ///
+		GROUP BY [`key'] HAVING COUNT(*) > 1 OR [`key'] IS NULL) AS d
+	_sqldta_odbc `f' `"`server'"' `"`database'"' `"`object'"' `"`sql'"'
+	if r(rc) {
+		local rc = r(rc)
+		exit `rc'
+	}
+	frame `f': local others = others[1]
+	return scalar unique = (`others' == 0)
+end
+
+
 * Every odbc load goes through _sqldta_odbc, which is in its own file,
 * _sqldta_odbc.ado, because the dialog helper sqldta_dlg.ado uses it too.
-
-
-* Returns r(vars), the variable names of a frame, and r(lvars), the same names
-* in lower case and in the same order, for case-insensitive matching.
-program define _sqldta_varnames, rclass
-	version 16
-	args target
-
-	frame `target': local k = c(k)
-	if `k' == 0 exit
-
-	frame `target': unab vars : _all
-	local lvars
-	foreach v of local vars {
-		local lvars `lvars' `=ustrlower("`v'")'
-	}
-	return local vars `vars'
-	return local lvars `lvars'
-end
 
 
 * Converts columns that were loaded as strings and sets display formats. The
@@ -1089,52 +855,18 @@ program define _sqldta_convert, rclass
 	version 16
 	args target cols sqltypes precs scales decformat
 
-	_sqldta_varnames `target'
-	local vars `r(vars)'
-	local lvars `r(lvars)'
-	local lcols
-	foreach c of local cols {
-		local lcols `lcols' `=ustrlower("`c'")'
-	}
+	* Sets the formats of the columns that arrived as numbers, and the locals
+	* converted, the variables that r(converted) lists, strvars, those of them
+	* that arrived as strings, and kinds, what each of those becomes: date,
+	* clock, integer or real
+	frame `target': mata: _sqldta_fmtprep(st_local("cols"), st_local("sqltypes"), ///
+		st_local("precs"), st_local("scales"), st_local("decformat") == "")
 
-	local converted
 	local inexact
 	local j 0
-	foreach v of local vars {
+	foreach v of local strvars {
 		local ++j
-		local lv : word `j' of `lvars'
-		local pos : list posof "`lv'" in lcols
-		if `pos' == 0 continue
-		local sqltype : word `pos' of `sqltypes'
-		local p : word `pos' of `precs'
-		local s : word `pos' of `scales'
-		frame `target': local t : type `v'
-		local isstr = substr("`t'", 1, 3) == "str"
-		local decimal = inlist("`sqltype'", "decimal", "numeric")
-		local wide = `decimal' & `p' > 15
-
-		if "`sqltype'" == "time" {
-			if !`isstr' frame `target': format `v' %tcHH:MM:SS.sss
-			continue
-		}
-		if `decimal' & !`wide' {
-			if !`isstr' & "`decformat'" == "" & `p' <= 15 {
-				frame `target': format `v' %`=`p' + 2'.`s'f
-			}
-			continue
-		}
-		local kind
-		if "`sqltype'" == "date" local kind date
-		else if inlist("`sqltype'", "datetime", "datetime2", "smalldatetime", "datetimeoffset") local kind clock
-		else if "`sqltype'" == "bigint" | (`wide' & `s' == 0) local kind integer
-		else if `wide' local kind real
-		if "`kind'" == "clock" & !`isstr' {
-			frame `target': format `v' %tc
-			local converted `converted' `v'
-			continue
-		}
-		if "`kind'" == "" | !`isstr' continue
-
+		local kind : word `j' of `kinds'
 		tempvar d
 		if "`kind'" == "date" {
 			frame `target' {
@@ -1181,10 +913,10 @@ program define _sqldta_convert, rclass
 				else format `v' %12.0g
 			}
 		}
-		local converted `converted' `v'
 	}
 	if "`inexact'" != "" {
 		display as text "note: columns left as strings, because they hold whole numbers too large to be stored exactly as numbers: `inexact'"
+		local converted : list converted - inexact
 	}
 	return local converted `converted'
 end
@@ -1294,21 +1026,14 @@ program define _sqldta_labels, rclass
 		exit
 	}
 
-	* The DatasetDescription rows are taken out before the others are applied.
-	* The text of the one whose PropertyCode is 1, of the first table that has
-	* one, is returned in r(description), which the dialog shows, and the table
-	* in r(desctable).
+	* The text of the DatasetDescription row whose PropertyCode is 1, of the
+	* first table that has one, is returned in r(description), which the
+	* dialog shows, and the table in r(desctable). These rows are not applied.
 	local description
 	local descorder
 	frame `f': local n = _N
 	if `n' > 0 {
-		frame `f' {
-			tempvar isdesc
-			quietly generate byte `isdesc' = ustrlower(PropertyType) == "datasetdescription"
-			mata: _sqldta_desc("`isdesc'")
-			quietly drop if `isdesc'
-			local n = _N
-		}
+		frame `f': mata: _sqldta_desc()
 	}
 	return local description `"`macval(description)'"'
 	if "`descorder'" == "0" return local desctable `"`dschema'.`dataset'"'
@@ -1317,26 +1042,6 @@ program define _sqldta_labels, rclass
 	}
 
 	if `n' > 0 {
-		* Notes are applied table by table, the main table's first. Among those
-		* of one table, notes that have a PropertyCode come first, in
-		* PropertyCode order: numeric if every code of that variable's notes is
-		* a number, otherwise as text. Notes without a PropertyCode follow in
-		* the order SQL Server returned them. Rows of the other types are
-		* applied from the last linked table to the main table, because each
-		* replaces an earlier one for the same thing.
-		frame `f' {
-			tempvar row note grp ord nocode allnum k1 k2
-			quietly generate long `row' = _n
-			quietly generate byte `note' = inlist(ustrlower(PropertyType), "variablenote", "datasetnote")
-			quietly generate `grp' = cond(ustrlower(PropertyType) == "variablenote", ustrlower(ColumnName), "")
-			quietly generate long `ord' = cond(`note', TableOrder, -TableOrder)
-			quietly generate byte `nocode' = PropertyCode == ""
-			quietly generate double `k1' = real(PropertyCode)
-			quietly bysort `note' `grp' `ord': egen byte `allnum' = min(`k1' < . | `nocode')
-			quietly replace `k1' = . if !`allnum'
-			quietly generate `k2' = cond(`allnum', "", PropertyCode)
-			sort `note' `grp' `ord' `nocode' `k1' `k2' `row'
-		}
 		_sqldta_apply `f' `target' "`allcols'"
 		return add
 	}
@@ -1354,46 +1059,37 @@ end
 * ValueLabel row for a variable that is a string in Stata, which cannot take
 * value labels; a row that names no column of the table, or whose application
 * fails, counts as skipped.
-* The time grows with the label rows alone (rewritten on 20 Oct 2026, after
-* the benchmark of 19 Oct 2026 showed the earlier loop, which switched frames
-* and searched lists of every variable for each row, taking seconds on a wide
-* table with many value-label rows). _sqldta_lblprep, in Mata,
-* matches each row to its variable through an associative array and sets,
-* with one st_vlmodify() for each variable, the value labels of the
-* ValueLabel rows that label define is sure to accept; every other row is
-* applied here, in its order, with the commands that sqldta has always used,
-* so that what is applied, skipped and counted does not change.
+* The time grows with the label rows alone, and nearly all of it is in Mata:
+* _sqldta_lblprep puts the rows in order, matches each to its variable and sets
+* the value labels, variable labels and notes. It leaves the few rows whose
+* validity a command must decide, and any value label whose text Mata did not
+* keep, which are applied here, in their order. A table with many label rows
+* pays for this step twice when it is loaded from the dialog, in its
+* description and in the load that waits for that, so the step was rewritten on
+* 20 Oct 2026 and again for 1.4.1, without a change in what is applied, skipped
+* and counted, but for one kind of text. A label in which compound double
+* quotes do not pair cannot be given to a command: label variable refused one
+* that held a double quote and a single quote together, and added those two
+* characters to one that ended in a backquote (test log of ef9d92f). Variable
+* labels and value labels are now set as they are stored.
 * Returns r(n_vallabels), r(n_varlabels), r(n_formats), r(n_varnotes),
 * r(n_dtanotes) and r(n_skipped).
 program define _sqldta_apply, rclass
 	version 16
 	args lbl target allcols
 
-	_sqldta_varnames `target'
-	local vars `r(vars)'
-	local lvars `r(lvars)'
-	frame `target': quietly ds, has(type string)
-	local strvars `r(varlist)'
-
 	* Sets the locals _sqldta_nskip (rows skipped so far), _sqldta_vlsets (the
 	* variables whose value labels it set) with _sqldta_nopt1, _sqldta_nopt2 and
-	* so on (the ValueLabel rows of each), and _sqldta_k, the number of rows
-	* left to apply, with the type, variable, code and text of each in
-	* _sqldta_t1, _sqldta_v1, _sqldta_c1, _sqldta_x1 and so on
-	frame `lbl': mata: _sqldta_lblprep("`target'", st_local("vars"), st_local("lvars"), ///
-		st_local("strvars"), st_local("allcols"))
+	* so on (the ValueLabel rows of each), _sqldta_nvl, _sqldta_nvn and
+	* _sqldta_ndn (the numbers of variable labels, variable notes and dataset
+	* notes that it set), and _sqldta_k, the number of rows left to apply, with
+	* the type, variable, code and text of each in _sqldta_t1, _sqldta_v1,
+	* _sqldta_c1, _sqldta_x1 and so on
+	frame `lbl': mata: _sqldta_lblprep("`target'", st_local("allcols"))
 
-	local n_varlabels 0
 	local n_formats 0
-	local n_varnotes 0
-	local n_dtanotes 0
 	local n_skipped = `_sqldta_nskip'
 	local vlsets `_sqldta_vlsets'
-	local m 0
-	foreach v of local vlsets {
-		local ++m
-		local n_opt`m' = `_sqldta_nopt`m''
-	}
 
 	forvalues j = 1/`_sqldta_k' {
 		local type `_sqldta_t`j''
@@ -1407,19 +1103,14 @@ program define _sqldta_apply, rclass
 			else {
 				local m : list posof "`v'" in vlsets
 				if `m' {
-					local ++n_opt`m'
+					local ++_sqldta_nopt`m'
 				}
 				else {
 					local vlsets `vlsets' `v'
 					local m : word count `vlsets'
-					local n_opt`m' 1
+					local _sqldta_nopt`m' 1
 				}
 			}
-		}
-		else if "`type'" == "variablelabel" {
-			capture frame `target': label variable `v' `"`macval(_sqldta_x`j')'"'
-			if _rc local ++n_skipped
-			else local ++n_varlabels
 		}
 		else if "`type'" == "variableformat" {
 			* The text must be one valid format, so that it cannot name other
@@ -1438,46 +1129,32 @@ program define _sqldta_apply, rclass
 			capture frame `target': label data `"`macval(text)'"'
 			if _rc local ++n_skipped
 		}
-		else {
-			* VariableNote and DatasetNote rows are written as the
-			* characteristics notes itself uses: the count in [note0] and the
-			* text in [note1], [note2] and so on. The notes command turns a
-			* standalone TS into a time stamp and fails on some text that
-			* contains backquotes.
-			frame `target': local nn : char `v'[note0]
-			if `"`nn'"' == "" local nn 0
-			local ++nn
-			capture frame `target': mata: st_global("`v'[note`nn']", st_local("_sqldta_x`j'"))
-			if _rc {
-				local ++n_skipped
-			}
-			else {
-				frame `target': char `v'[note0] `nn'
-				if "`v'" == "_dta" local ++n_dtanotes
-				else local ++n_varnotes
-			}
-		}
 	}
 
 	* Attach each value-label set once; a set that cannot be attached is
-	* dropped and its rows count as skipped
+	* dropped and its rows count as skipped. The command label values is used,
+	* not st_varvaluelabel(), because it also widens the display format to the
+	* length of the labels. The loop is in one frame block, so that the frame is
+	* changed once and not for each variable.
 	local n_vallabels 0
 	local m 0
-	foreach v of local vlsets {
-		local ++m
-		capture frame `target': label values `v' `v'
-		if _rc {
-			local n_skipped = `n_skipped' + `n_opt`m''
-			frame `target': label drop `v'
+	frame `target' {
+		foreach v of local vlsets {
+			local ++m
+			capture label values `v' `v'
+			if _rc {
+				local n_skipped = `n_skipped' + `_sqldta_nopt`m''
+				label drop `v'
+			}
+			else local ++n_vallabels
 		}
-		else local ++n_vallabels
 	}
 
 	return scalar n_vallabels = `n_vallabels'
-	return scalar n_varlabels = `n_varlabels'
+	return scalar n_varlabels = `_sqldta_nvl'
 	return scalar n_formats = `n_formats'
-	return scalar n_varnotes = `n_varnotes'
-	return scalar n_dtanotes = `n_dtanotes'
+	return scalar n_varnotes = `_sqldta_nvn'
+	return scalar n_dtanotes = `_sqldta_ndn'
 	return scalar n_skipped = `n_skipped'
 end
 
@@ -1530,169 +1207,763 @@ void _sqldta_present()
 {
 }
 
-// Of the DatasetDescription rows of the current frame, marked by the variable
-// isdesc, whose PropertyCode is the number 1, takes the first of the lowest
-// TableOrder, and sets the local description to its text and descorder to its
-// TableOrder; both are "" if there is none
-void _sqldta_desc(string scalar isdesc)
+// The columns of a load. Until 1.4.1 the lists of columns were built and read
+// by loops in Stata's own language, which add one word at a time to long
+// macros and search them for each column; describing the fixture table of
+// 1,001 columns took 2.15 s, of which its data query took 0.11 (test log of
+// 76a8f6f). These functions do the same in one pass.
+
+// The first n elements of v, separated by sep, or "" if n is 0
+string scalar _sqldta_join(string rowvector v, real scalar n, string scalar sep)
 {
-	real colvector d, c, o
-	string colvector x
-	real scalar i, first
+	if (n == 0) return("")
+	return(invtokens(v[|1 \ n|], sep))
+}
+
+// Whether t, an SQL type in lower case, is one of the date-time types
+real scalar _sqldta_isdt(string scalar t)
+{
+	return(anyof(("datetime", "datetime2", "smalldatetime", "datetimeoffset"), t))
+}
+
+// The kind of a column of SQL type t, for the if qualifier: str, num, date,
+// dt for date-times, time or other. text and ntext are other, because SQL
+// Server cannot compare them with = or pass them to LOWER(), which the if
+// qualifier needs.
+string scalar _sqldta_kind(string scalar t)
+{
+	if (anyof(("char", "varchar", "nchar", "nvarchar", "sysname"), t)) return("str")
+	if (anyof(("tinyint", "smallint", "int", "bigint", "bit", "decimal", "numeric", "float", "real", "money", "smallmoney"), t)) return("num")
+	if (t == "date" | t == "time") return(t)
+	return(_sqldta_isdt(t) ? "dt" : "other")
+}
+
+// Whether c can be the name of a variable, but for the reserved words, which
+// _sqldta_colprep looks up: letters, digits and underscores, at most 32
+// characters, not beginning with a digit, and not str followed by digits
+// alone. A name in ASCII is decided byte by byte, and only one with other
+// characters by a pattern, because a pattern is compiled each time it is used:
+// with the classes of Unicode letters and digits that took 0.3 to 0.6 ms in
+// versions 52 to 63 of ICU, the Unicode library that Stata's manual names,
+// timed outside Stata, and each column took 0.5 ms in the test log of ef9d92f.
+real scalar _sqldta_isvarname(string scalar c)
+{
+	string scalar digits
+
+	digits = "0123456789"
+	if (indexnot(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_" + digits)) {
+		if (strlen(c) == ustrlen(c)) return(0)
+		return(ustrregexm(c, "^[\p{L}_][\p{L}\p{N}_]{0,31}" + char(36)))
+	}
+	if (strlen(c) == 0 | strlen(c) > 32) return(0)
+	if (strpos(digits, substr(c, 1, 1))) return(0)
+	if (strlen(c) > 3 & substr(c, 1, 3) == "str") return(indexnot(substr(c, 4, .), digits) != 0)
+	return(1)
+}
+
+// Reads the rows of the column query, in the current frame and in their order,
+// and sets the locals that _sqldta_columns returns. keys holds the key of each
+// linked table. Passed over are the key in a linked table, a column whose name
+// is not a valid Stata name, and one whose name, without regard to case, an
+// earlier table has.
+void _sqldta_colprep(string scalar keys)
+{
+	string matrix L
+	string colvector nm, ty
+	string rowvector K, R, out, low, bad, dupc, dupo
+	string scalar c, lc, t, nokey, nokeymain
+	real colvector tab, len, prec, scale
+	real rowvector cnt, keyin
+	real scalar i, n, o, nl, k, nlow, nbad, ndup, mainall
+	transmorphic scalar taken, inmain
+
+	K = tokens(ustrlower(keys))
+	nl = cols(K)
+	R = tokens("_all _b byte _coef _cons double float if in int long _n _N _pi _pred _rc _skip strL using with")
+
+	n = st_nobs()
+	if (n > 0) {
+		tab = st_data(., "tableorder")
+		nm = st_sdata(., "COLUMN_NAME")
+		ty = ustrlower(st_sdata(., "DATA_TYPE"))
+		len = st_data(., "MAX_LENGTH")
+		prec = st_data(., "PREC")
+		scale = st_data(., "SCALE")
+	}
+
+	// L holds the columns to load: name, kind, SQL type, length, precision,
+	// scale and the number of the table. taken holds their names in lower case,
+	// inmain the valid names of the main table and low those of every table.
+	L = J(7, n, "")
+	low = J(1, n, "")
+	bad = J(1, n, "")
+	dupc = J(1, n, "")
+	dupo = J(1, n, "")
+	k = 0
+	nlow = 0
+	nbad = 0
+	ndup = 0
+	cnt = J(1, nl + 1, 0)
+	keyin = J(1, nl, 0)
+	mainall = 1
+	taken = asarray_create()
+	inmain = asarray_create()
+	for (i = 1; i <= n; i++) {
+		o = tab[i]
+		c = nm[i]
+		lc = ustrlower(c)
+		cnt[o + 1] = cnt[o + 1] + 1
+		if (o > 0) {
+			if (lc == K[o]) {
+				keyin[o] = 1
+				continue
+			}
+		}
+		if (!_sqldta_isvarname(c) | anyof(R, c)) {
+			nbad++
+			bad[nbad] = c
+			if (o == 0) mainall = 0
+			continue
+		}
+		nlow++
+		low[nlow] = lc
+		if (o == 0) asarray(inmain, lc, 1)
+		if (asarray_contains(taken, lc)) {
+			if (o > 0) {
+				ndup++
+				dupc[ndup] = c
+				dupo[ndup] = strofreal(o)
+			}
+			continue
+		}
+		asarray(taken, lc, 1)
+		t = (ty[i] == "" ? "unknown" : ty[i])
+		k++
+		L[., k] = (c \ _sqldta_kind(t) \ t \ strofreal(len[i]) \ strofreal(prec[i]) \ strofreal(scale[i]) \ strofreal(o))
+	}
+
+	// The linked tables without the key, and those whose key the main table
+	// does not have
+	nokey = ""
+	nokeymain = ""
+	for (o = 1; o <= nl; o++) {
+		if (!keyin[o]) nokey = nokey + " " + strofreal(o)
+		if (!asarray_contains(inmain, K[o])) nokeymain = nokeymain + " " + strofreal(o)
+	}
+
+	out = ("cols", "kinds", "sqltypes", "maxlens", "precs", "scales", "owners")
+	for (i = 1; i <= 7; i++) st_local(out[i], _sqldta_join(L[i, .], k, " "))
+	st_local("lall", _sqldta_join(low, nlow, " "))
+	st_local("invalid", _sqldta_join(bad, nbad, ", "))
+	st_local("dupcols", _sqldta_join(dupc, ndup, " "))
+	st_local("dupowners", _sqldta_join(dupo, ndup, " "))
+	st_local("mainall", strofreal(mainall))
+	st_local("counts", invtokens(strofreal(cnt)))
+	st_local("nokey", strtrim(nokey))
+	st_local("nokeymain", strtrim(nokeymain))
+}
+
+// Finds the columns of clist that spec, the argument of sqlselect() or
+// unicode(), names, by the rules given with _sqldta_select. Sets the locals
+// names and positions, and fail, which is 0, or 1 or 2 if an element of spec
+// matches no column, 1 if it has a wildcard; tok is then that element.
+void _sqldta_pick(string scalar spec, string scalar clist)
+{
+	string rowvector T, C, LC, names, pos
+	string scalar lt
+	real rowvector used
+	real scalar i, j, k, found
+	transmorphic scalar at
+
+	// tokens() splits at blanks only, and a list that goes on over several
+	// lines of a do-file can hold tabs
+	T = tokens(subinstr(subinstr(spec, ",", " "), char(9), " "))
+	C = tokens(clist)
+	LC = tokens(ustrlower(clist))
+	at = asarray_create()
+	for (j = 1; j <= cols(C); j++) asarray(at, LC[j], j)
+	names = J(1, cols(C), "")
+	pos = J(1, cols(C), "")
+	used = J(1, cols(C), 0)
+	k = 0
+	st_local("fail", "0")
+	for (i = 1; i <= cols(T); i++) {
+		lt = ustrlower(T[i])
+		if (strpos(lt, "*") | strpos(lt, "?")) {
+			found = 0
+			for (j = 1; j <= cols(C); j++) {
+				if (!strmatch(LC[j], lt)) continue
+				found = 1
+				if (used[j]) continue
+				used[j] = 1
+				k++
+				names[k] = C[j]
+				pos[k] = strofreal(j)
+			}
+			if (!found) {
+				st_local("fail", "1")
+				st_local("tok", T[i])
+				return
+			}
+		}
+		else {
+			if (!asarray_contains(at, lt)) {
+				st_local("fail", "2")
+				st_local("tok", T[i])
+				return
+			}
+			j = asarray(at, lt)
+			if (used[j]) continue
+			used[j] = 1
+			k++
+			names[k] = T[i]
+			pos[k] = strofreal(j)
+		}
+	}
+	st_local("names", _sqldta_join(names, k, " "))
+	st_local("positions", _sqldta_join(pos, k, " "))
+}
+
+// The expression that sends a column of SQL type t, with max_length len and
+// precision prec, in a form that odbc load reads correctly, or "" if the
+// column can be sent as it is. ref is the bracketed column name; uni is 1 when
+// the column is named in unicode(), and dttext is 1 when the site global
+// SQLDTA_DTTEXT asks for date-times as text.
+//   - Date-times as a number of milliseconds since 01jan1960, which odbc load
+//     reads as a double and _sqldta_convert formats as %tc. The number is the
+//     value of the earlier method, the text of 23 characters that
+//     CONVERT(..., 121) gives: datetime in its steps of 1/300 of a second
+//     (.000, .003, .007), digits below the millisecond cut, not rounded, and
+//     datetime2 and datetimeoffset values before 01jan0100 missing. It is
+//     computed without that text, which cost more than the load itself on
+//     tables with several date-time columns (profile of 20 Oct 2026, at
+//     archive fb4b871). For datetime2, and datetimeoffset as its clock time
+//     as stored, DATEDIFF by millisecond counts the millisecond boundaries
+//     passed since midnight, which cuts the digits below the millisecond. A
+//     datetime is stored as two 4-byte integers, the days since 01jan1900 and
+//     the ticks of 1/300 of a second since midnight; (ticks * 10 + 1) / 3, in
+//     integers, rounds each tick to the nearest millisecond, as SQL Server
+//     shows it, whatever the compatibility level (DATEDIFF by millisecond
+//     would count .00667 s as 6 from level 130). Every value is a whole number
+//     below 2^53, which a double holds exactly. With dttext, the text itself
+//     is sent and _sqldta_convert converts it with clock(). odbc load drops
+//     the milliseconds itself.
+//   - time as milliseconds since midnight; odbc load skips time columns.
+//   - uniqueidentifier, xml, hierarchyid, geography, geometry and sql_variant
+//     as text, and the binary types as hexadecimal text, 0x...
+//   - char, varchar and text as they are, so that characters outside ASCII
+//     arrive as the bytes of the column's code page; char without its
+//     trailing padding. Those named in unicode() as Unicode, so that such
+//     characters arrive as valid UTF-8, which costs time (benchmark of 19 Oct
+//     2026). nchar without its trailing padding.
+//   - decimal and numeric with precision over 15 as text, which
+//     _sqldta_convert converts itself: the legacy "SQL Server" driver rounds
+//     them to about 15 significant digits, where ODBC Driver 18 gives the
+//     nearest double.
+string scalar _sqldta_colexpr(string scalar t, real scalar len, real scalar prec, string scalar ref, real scalar uni, real scalar dttext)
+{
+	string scalar x, e, days
+
+	if (_sqldta_isdt(t)) {
+		x = ref
+		if (t == "datetimeoffset") x = "CAST(" + ref + " AS datetime2(7))"
+		if (dttext) return("CONVERT(varchar(23), " + x + ", 121)")
+		days = "CAST(DATEDIFF(day, CAST('19600101' AS "
+		if (t == "datetime") {
+			e = days + "datetime), " + x + ") AS float) * 86400000"
+			return(e + " + (CAST(SUBSTRING(CAST(" + x + " AS binary(8)), 5, 4) AS int) * 10 + 1) / 3")
+		}
+		if (t == "smalldatetime") x = "CAST(" + ref + " AS datetime2(7))"
+		e = days + "datetime2(7)), " + x + ") AS float) * 86400000"
+		e = e + " + DATEDIFF(millisecond, CAST(CAST(" + x + " AS date) AS datetime2(7)), " + x + ")"
+		if (t == "smalldatetime") return(e)
+		return("CASE WHEN " + x + " >= CAST(N'0100-01-01' AS datetime2) THEN " + e + " END")
+	}
+	if (t == "time") return("DATEDIFF(millisecond, CAST('00:00:00' AS time), " + ref + ")")
+	if (t == "char" | t == "varchar") {
+		e = ref
+		if (uni) e = "CONVERT(nvarchar(" + (len > 0 & len <= 4000 ? strofreal(len) : "max") + "), " + ref + ")"
+		if (t == "char") return("RTRIM(" + e + ")")
+		return(uni ? e : "")
+	}
+	if (t == "nchar") return("RTRIM(" + ref + ")")
+	if (t == "text") return(uni ? "CONVERT(nvarchar(max), " + ref + ")" : "")
+	if (t == "xml") return("CONVERT(nvarchar(max), " + ref + ")")
+	if (t == "uniqueidentifier") return("CONVERT(char(36), " + ref + ")")
+	if (t == "hierarchyid") return(ref + ".ToString()")
+	if (t == "geography" | t == "geometry") return(ref + ".STAsText()")
+	if (t == "sql_variant") return("CONVERT(nvarchar(4000), " + ref + ")")
+	if (t == "binary" | t == "varbinary") {
+		if (len > 0 & 2 * len + 2 <= 8000) return("CONVERT(varchar(" + strofreal(2 * len + 2) + "), " + ref + ", 1)")
+	}
+	if (t == "binary" | t == "varbinary" | t == "image") return("CONVERT(varchar(max), CAST(" + ref + " AS varbinary(max)), 1)")
+	if (t == "timestamp") return("CONVERT(varchar(18), CAST(" + ref + " AS binary(8)), 1)")
+	if ((t == "decimal" | t == "numeric") & prec > 15) return("CONVERT(varchar(41), " + ref + ")")
+	return("")
+}
+
+// The SQL column list for the columns of clist at positions, loaded under
+// names. Each column is bracketed, and aliased when its name is loaded in
+// another case; a column whose type odbc load mishandles is sent as the
+// expression from _sqldta_colexpr, aliased to its name. The char, varchar and
+// text columns at positions upos are sent as Unicode, and dttext is 1 when
+// date-times are sent as text. types, lens and precs hold the SQL type,
+// max_length and precision of each column of clist. Sets the locals select,
+// expr, which is 1 if any column is sent as an expression, and unicols, the
+// names of the columns sent as Unicode.
+void _sqldta_sellist(string scalar names, string scalar positions, string scalar upos, string scalar clist, string scalar types, string scalar lens, string scalar precs, real scalar dttext)
+{
+	string rowvector N, P, U, C, T, LN, PR, out, uni
+	string scalar c, e
+	real rowvector inuni
+	real scalar i, j, k, expr
+
+	N = tokens(names)
+	P = tokens(positions)
+	U = tokens(upos)
+	C = tokens(clist)
+	T = tokens(types)
+	LN = tokens(lens)
+	PR = tokens(precs)
+	inuni = J(1, cols(C), 0)
+	for (i = 1; i <= cols(U); i++) inuni[strtoreal(U[i])] = 1
+	out = J(1, cols(N), "")
+	uni = J(1, cols(N), "")
+	k = 0
+	expr = 0
+	for (i = 1; i <= cols(N); i++) {
+		j = strtoreal(P[i])
+		c = "[" + C[j] + "]"
+		e = _sqldta_colexpr(T[j], strtoreal(LN[j]), strtoreal(PR[j]), c, inuni[j], dttext)
+		if (e != "") {
+			out[i] = e + " AS [" + N[i] + "]"
+			expr = 1
+		}
+		else if (C[j] == N[i]) out[i] = c
+		else out[i] = c + " AS [" + N[i] + "]"
+		if (inuni[j] & anyof(("char", "varchar", "text"), T[j])) {
+			k++
+			uni[k] = N[i]
+		}
+	}
+	st_local("select", _sqldta_join(out, cols(N), ", "))
+	st_local("expr", strofreal(expr))
+	st_local("unicols", _sqldta_join(uni, k, " "))
+}
+
+// The column list of the derived table that joins the linked tables: the
+// columns of clist, each from the table of its number in owners, m for the
+// main table (0) and l1, l2 and so on for the linked ones. If mainall is not
+// 0, every column of the main table can be loaded, so m.* stands for them.
+// Sets the locals inner and mcols, the main table's columns of clist alone.
+void _sqldta_joinlist(string scalar clist, string scalar owners, real scalar mainall)
+{
+	string rowvector C, O, out, own
+	real scalar i, k, n
+
+	C = tokens(clist)
+	O = tokens(owners)
+	out = J(1, cols(C) + 1, "")
+	own = J(1, cols(C), "")
+	k = 0
+	n = 0
+	if (mainall) {
+		k++
+		out[k] = "m.*"
+	}
+	for (i = 1; i <= cols(C); i++) {
+		if (O[i] == "0") {
+			n++
+			own[n] = "[" + C[i] + "]"
+			if (mainall) continue
+		}
+		k++
+		out[k] = (O[i] == "0" ? "m" : "l" + O[i]) + ".[" + C[i] + "]"
+	}
+	st_local("inner", _sqldta_join(out, k, ", "))
+	st_local("mcols", _sqldta_join(own, n, ", "))
+}
+
+// Sets the display formats of the variables of the current frame that arrived
+// as numbers, by the rules given with _sqldta_convert: those of time, of
+// date-times and, if decformat is not 0, of decimal and numeric with a
+// precision of 15 or less. types, precs and scales hold the SQL type,
+// precision and scale of each column of clist. Sets the locals converted, the
+// date-times and the variables that _sqldta_convert converts from strings, in
+// the order of the variables, strvars, the latter alone, and kinds, what each
+// of strvars becomes: date, clock, integer or real.
+void _sqldta_fmtprep(string scalar clist, string scalar types, string scalar precs, string scalar scales, real scalar decformat)
+{
+	string rowvector C, T, PR, SC, conv, sv, sk
+	string scalar v, lv, t, kind
+	real scalar i, j, n, nc, ns, dec, p, s
+	transmorphic scalar at
+
+	C = tokens(ustrlower(clist))
+	T = tokens(types)
+	PR = tokens(precs)
+	SC = tokens(scales)
+	at = asarray_create()
+	for (i = 1; i <= cols(C); i++) asarray(at, C[i], i)
+	n = st_nvar()
+	conv = J(1, n, "")
+	sv = J(1, n, "")
+	sk = J(1, n, "")
+	nc = 0
+	ns = 0
+	for (j = 1; j <= n; j++) {
+		v = st_varname(j)
+		lv = ustrlower(v)
+		if (!asarray_contains(at, lv)) continue
+		i = asarray(at, lv)
+		t = T[i]
+		p = strtoreal(PR[i])
+		s = strtoreal(SC[i])
+		dec = (t == "decimal" | t == "numeric")
+		kind = ""
+		if (t == "date") kind = "date"
+		else if (_sqldta_isdt(t)) kind = "clock"
+		else if (t == "bigint" | (dec & p > 15 & s == 0)) kind = "integer"
+		else if (dec & p > 15) kind = "real"
+
+		if (st_isstrvar(j)) {
+			if (kind == "") continue
+			ns++
+			sv[ns] = v
+			sk[ns] = kind
+		}
+		else {
+			if (t == "time") st_varformat(j, "%tcHH:MM:SS.sss")
+			else if (dec & p <= 15 & decformat) st_varformat(j, "%" + strofreal(p + 2) + "." + strofreal(s) + "f")
+			if (kind != "clock") continue
+			st_varformat(j, "%tc")
+		}
+		nc++
+		conv[nc] = v
+	}
+	st_local("converted", _sqldta_join(conv, nc, " "))
+	st_local("strvars", _sqldta_join(sv, ns, " "))
+	st_local("kinds", _sqldta_join(sk, ns, " "))
+}
+
+// Of the DatasetDescription rows of the current frame whose PropertyCode is
+// the number 1, takes the first of the lowest TableOrder, and sets the local
+// description to its text and descorder to its TableOrder; both are "" if
+// there is none
+void _sqldta_desc()
+{
+	string colvector ty
+	real scalar i, o, first
 
 	st_local("description", "")
 	st_local("descorder", "")
-	d = st_data(., isdesc)
-	c = strtoreal(st_sdata(., "PropertyCode"))
-	o = st_data(., "TableOrder")
-	x = st_sdata(., "PropertyText")
+	ty = strlower(st_sdata(., "PropertyType"))
 	first = .
-	for (i = 1; i <= rows(d); i++) {
-		if (d[i] == 1 & c[i] == 1 & o[i] < first) {
-			first = o[i]
-			st_local("description", x[i])
+	for (i = 1; i <= rows(ty); i++) {
+		if (ty[i] != "datasetdescription") continue
+		if (strtoreal(st_sdata(i, "PropertyCode")) != 1) continue
+		o = st_data(i, "TableOrder")
+		if (o < first) {
+			first = o
+			st_local("description", st_sdata(i, "PropertyText"))
 			st_local("descorder", strofreal(first))
 		}
 	}
 }
 
-// Prepares the label rows of the current frame, in their order, for
-// _sqldta_apply. Each row is matched to a variable of frame target without
-// regard to case (vars and lvars hold its variables and the same names in
-// lower case, strvars its string variables, and allcols every column of the
-// table in lower case). The types Format and DataLabel, the names in sqldta
-// 1.0.0, are read as VariableFormat and DatasetLabel. As in the earlier loop:
-// dataset notes and the data label go to _dta; a row whose ColumnName is
-// empty or names no column counts as skipped, and one for a column not loaded is passed over; a ValueLabel row
-// for a string variable is passed over, and one whose PropertyCode is not a
-// whole number counts as skipped; a row of another type counts as skipped. The
-// ValueLabel rows that label define is sure to accept, with a code within the
-// range of a long, -2,147,483,647 to 2,147,483,620 (the codes above it are
-// those of the missing values of a long, and the test log of archive 717d9c3 showed
-// st_vlmodify() accepting 2,147,483,647 without the label being found under
-// that code), and text of at most 32,000 bytes that holds no line break, no double quote
-// followed by a single quote and no backquote followed by a double quote
-// (either of which would upset the compound quotes of the command), are set
-// with one st_vlmodify() for each variable, the later of two rows with the
-// same code winning, as with label define, modify. Every other row is left in
-// locals for _sqldta_apply to run the earlier commands on, so that label
-// define decides on codes outside the range of a long. Those commands run
-// after st_vlmodify(), so a row that follows one of them for the same variable
-// and code is left to them as well.
-void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lvars, string scalar strvars, string scalar allcols)
+// The first n bytes of x, or fewer if the n-th is inside a character
+string scalar _sqldta_cutbytes(string scalar x, real scalar n)
 {
-	string colvector ty, vn, dc, ln, texts
-	string rowvector V, LV, SV, AC, sets
-	string matrix K
-	string scalar t, v, lv, x, cur, bad1, bad2
-	real colvector codes
-	real scalar i, j, m, n, k, nskip, code, safe
-	transmorphic scalar A, S, C, Q, N, U
+	real scalar b, k
 
-	ty = ustrlower(st_sdata(., "PropertyType"))
+	if (strlen(x) <= n) return(x)
+	// In UTF-8 the second and later bytes of a character are 128 to 191
+	k = n
+	while (k > 0) {
+		b = ascii(substr(x, k + 1, 1))
+		if (b < 128 | b > 191) break
+		k--
+	}
+	return(substr(x, 1, k))
+}
+
+// Prepares the label rows of the current frame for _sqldta_apply: puts them in
+// the order in which they are applied, matches each to a variable of frame
+// target without regard to case, and sets there every label and note that
+// needs no command. allcols holds every column of the table in lower case. The
+// types Format and DataLabel, the names in sqldta 1.0.0, are read as
+// VariableFormat and DatasetLabel.
+//
+// The order: first the rows that are not notes, from the last linked table to
+// the main table, because each replaces an earlier one for the same thing;
+// then the notes of the dataset and those of each variable, the main table's
+// first. Within each of these groups, the rows that have a PropertyCode come
+// first, in its order: as a number if every code of the group is one, and
+// otherwise as text. Those without follow in the order in which SQL Server
+// returned them.
+//
+// What counts: dataset notes and the data label go to _dta. A row whose
+// ColumnName is empty or names no column counts as skipped, and one for a
+// column not loaded is passed over. A ValueLabel row for a string variable is
+// passed over, and one whose PropertyCode is not a whole number counts as
+// skipped, as does a row of another type.
+//
+// The value labels of a variable are set with one st_vlmodify(), the later of
+// two rows with the same code winning, as with label define, modify. Left to
+// that command are the rows whose code is outside the range of a long,
+// -2,147,483,647 to 2,147,483,620 (the codes above it are those of the missing
+// values of a long, and the test log of archive 717d9c3 showed st_vlmodify()
+// accepting 2,147,483,647 without the label being found under that code), and
+// those whose text is longer than the 32,000 bytes of a value label. The
+// commands run after the rows set here, so a row that follows one of these for
+// the same variable and code is left as well. st_vlmodify() reports nothing,
+// and one of the 27 texts that test 231 gave it was not read back as it was
+// given (test log of 8ffa432), so each text is read back here, and a row whose
+// text is not there as it was given is left to the command too.
+//
+// The variable labels are set with st_varlabel(), cut to the 80 characters
+// that a label holds, a later row for the same variable replacing an earlier
+// one.
+//
+// The notes are set as the characteristics that the notes command itself uses:
+// the text in [note1], [note2] and so on, and the count in [note0]. The notes
+// command is not used, because it turns a standalone TS into a time stamp and
+// fails on some text that contains backquotes. A text longer than a
+// characteristic holds, c(charlen) bytes, is cut to that, because st_global()
+// stores nothing of it (test log of 76a8f6f).
+//
+// A text that holds a binary zero ends there, as in the macro that carries it
+// to a command. The display formats and the data label are left to
+// _sqldta_apply, with the rows of value labels named above, in locals.
+void _sqldta_lblprep(string scalar target, string scalar allcols)
+{
+	string colvector ty, vn, dc, ln, kept
+	string rowvector names, AC, sets
+	string scalar t, x, cur, prev, head
+	real colvector tab, num, key, zero, vj, g, astext, p, q, sj, sc, sr, codes, last, back, rest
+	real rowvector isstr
+	real scalar i, j, k, m, n, r, nv, nt, code, left, lo, hi, maxlen
+	real scalar nset, nback, nleft, nu, nskip, nvl, nvn, ndn, nopt, jnote
+	transmorphic scalar A, U
+
+	ty = strlower(st_sdata(., "PropertyType"))
 	vn = st_sdata(., "ColumnName")
 	dc = st_sdata(., "PropertyCode")
 	ln = st_sdata(., "PropertyText")
+	tab = st_data(., "TableOrder")
+	num = strtoreal(dc)
+	zero = strpos(ln, char(0))
 	n = rows(ty)
 
-	V = tokens(vars)
-	LV = tokens(lvars)
-	SV = tokens(strvars)
-	AC = tokens(allcols)
+	// From here on the current frame is target. A holds the number of each of
+	// its variables by name in lower case; names and isstr hold its name and
+	// whether it is a string.
+	cur = st_framecurrent()
+	st_framecurrent(target)
+	nv = st_nvar()
+	names = J(1, nv, "")
+	isstr = J(1, nv, 0)
 	A = asarray_create()
-	for (i = 1; i <= cols(LV); i++) asarray(A, LV[i], V[i])
-	S = asarray_create()
-	for (i = 1; i <= cols(SV); i++) asarray(S, SV[i], 1)
-	C = asarray_create()
-	for (i = 1; i <= cols(AC); i++) asarray(C, AC[i], 1)
+	for (j = 1; j <= nv; j++) {
+		names[j] = st_varname(j)
+		isstr[j] = st_isstrvar(j)
+		asarray(A, ustrlower(names[j]), j)
+	}
+	AC = tokens(allcols)
 
-	// Q holds the text of each (variable, code) and N the ValueLabel rows of
-	// each variable that are set here; U holds each (variable, code) left to
-	// label define
-	Q = asarray_create("string", 2)
-	N = asarray_create()
-	U = asarray_create("string", 2)
-	sets = J(1, 0, "")
-	bad1 = char(34) + char(39)
-	bad2 = char(96) + char(34)
-	nskip = 0
-	k = 0
+	// vj is the number of the variable of each row, 0 for a column not loaded
+	// and -1 if ColumnName names no column, looked up once for each run of rows
+	// with the same name. g is the number of the group of each row, in the order
+	// given above, or 0 for a row that is not applied and needs no place in it.
+	// astext marks the groups with a code that is not a number.
+	nt = max(tab) + 1
+	vj = J(n, 1, -1)
+	g = J(n, 1, 0)
+	astext = J((nv + 2) * nt, 1, 0)
+	prev = ""
+	j = -1
 	for (i = 1; i <= n; i++) {
+		if (zero[i]) ln[i] = substr(ln[i], 1, zero[i] - 1)
 		t = ty[i]
-		if (t == "format") t = "variableformat"
-		else if (t == "datalabel") t = "datasetlabel"
-		if (t == "datasetnote" | t == "datasetlabel") v = "_dta"
+		if (t == "datasetdescription") continue
+		if (t == "format") ty[i] = "variableformat"
+		else if (t == "datalabel") ty[i] = "datasetlabel"
+		if (vn[i] != prev) {
+			prev = vn[i]
+			x = ustrlower(prev)
+			if (asarray_contains(A, x)) j = asarray(A, x)
+			else j = (x != "" & anyof(AC, x) ? 0 : -1)
+		}
+		vj[i] = j
+		if (t == "variablenote") {
+			if (j < 1) continue
+			g[i] = (j + 1) * nt + tab[i] + 1
+		}
+		else if (t == "datasetnote") g[i] = nt + tab[i] + 1
+		else g[i] = nt - tab[i]
+		if (num[i] >= . & dc[i] != "") astext[g[i]] = 1
+	}
+
+	// The order of the rows. In a group with a code that is not a number, the
+	// place of each code among all of them, sorted as text, stands for its
+	// number.
+	key = num
+	if (any(astext)) {
+		q = order(dc, 1)
+		m = 0
+		for (r = 1; r <= n; r++) {
+			i = q[r]
+			if (r == 1) m = 1
+			else if (dc[i] != dc[q[r - 1]]) m++
+			if (g[i] == 0) continue
+			if (astext[g[i]]) key[i] = (dc[i] == "" ? . : m)
+		}
+	}
+	p = order((g, key, (1::n)), (1, 2, 3))
+
+	// sj, sc and sr hold the variable, code and row of each value label to set
+	// here, rest the rows left to the commands, and U the variable and code of
+	// each value label among those; jnote is the variable whose notes are being
+	// set, or 0 for the dataset, and m the number of its notes
+	lo = c("minlong")
+	hi = c("maxlong")
+	maxlen = c("charlen")
+	sj = J(n, 1, .)
+	sc = J(n, 1, .)
+	sr = J(n, 1, .)
+	rest = J(n, 1, .)
+	U = asarray_create()
+	nset = 0
+	nleft = 0
+	nu = 0
+	nskip = 0
+	nvl = 0
+	nvn = 0
+	ndn = 0
+	jnote = .
+	head = ""
+	m = 0
+	for (r = 1; r <= n; r++) {
+		i = p[r]
+		t = ty[i]
+		if (t == "datasetdescription") continue
+		if (t == "datasetnote" | t == "datasetlabel") j = 0
 		else {
-			lv = ustrlower(vn[i])
-			if (!asarray_contains(A, lv)) {
-				if (lv == "" | !asarray_contains(C, lv)) nskip++
+			j = vj[i]
+			if (j < 1) {
+				if (j < 0) nskip++
 				continue
 			}
-			v = asarray(A, lv)
 		}
-		x = ""
 		if (t == "valuelabel") {
-			if (asarray_contains(S, v)) continue
-			code = strtoreal(dc[i])
+			if (isstr[j]) continue
+			code = num[i]
 			if (code >= . | code != floor(code)) {
 				nskip++
 				continue
 			}
-			x = strofreal(code, "%21.0g")
-			safe = code >= c("minlong") & code <= c("maxlong") & strlen(ln[i]) <= 32000
-			safe = safe & !strpos(ln[i], bad1) & !strpos(ln[i], bad2)
-			safe = safe & !strpos(ln[i], char(10)) & !strpos(ln[i], char(13))
-			safe = safe & !asarray_contains(U, (v, x))
-			if (safe) {
-				if (!asarray_contains(N, v)) {
-					asarray(N, v, 0)
-					sets = sets, v
-				}
-				asarray(Q, (v, x), ln[i])
-				asarray(N, v, asarray(N, v) + 1)
+			left = (code < lo | code > hi | strlen(ln[i]) > 32000)
+			if (!left & nu) left = asarray_contains(U, strofreal(j) + " " + strofreal(code, "%21.0g"))
+			if (!left) {
+				nset++
+				sj[nset] = j
+				sc[nset] = code
+				sr[nset] = i
 				continue
 			}
-			asarray(U, (v, x), 1)
+			asarray(U, strofreal(j) + " " + strofreal(code, "%21.0g"), 1)
+			nu++
 		}
-		else if (t != "variablelabel" & t != "variableformat" & t != "datasetlabel" & t != "variablenote" & t != "datasetnote") {
+		else if (t == "variablelabel") {
+			st_varlabel(j, usubstr(ln[i], 1, 80))
+			nvl++
+			continue
+		}
+		else if (t == "variablenote" | t == "datasetnote") {
+			if (j != jnote) {
+				// The numbers go on from the notes that are there already
+				if (jnote < .) st_global(head + "0]", strofreal(m))
+				jnote = j
+				head = (j ? names[j] : "_dta") + "[note"
+				m = strtoreal(st_global(head + "0]"))
+				if (m >= .) m = 0
+			}
+			m++
+			st_global(head + strofreal(m) + "]", _sqldta_cutbytes(ln[i], maxlen))
+			if (j) nvn++
+			else ndn++
+			continue
+		}
+		else if (t != "variableformat" & t != "datasetlabel") {
 			nskip++
 			continue
 		}
-		k++
-		st_local("_sqldta_t" + strofreal(k), t)
-		st_local("_sqldta_v" + strofreal(k), v)
-		st_local("_sqldta_c" + strofreal(k), x)
-		st_local("_sqldta_x" + strofreal(k), ln[i])
+		nleft++
+		rest[nleft] = i
 	}
+	if (jnote < .) st_global(head + "0]", strofreal(m))
 
-	// The value labels, one st_vlmodify() for each variable, in frame target
-	K = asarray_keys(Q)
-	if (rows(K)) {
-		K = sort(K, (1, 2))
-		cur = st_framecurrent()
-		st_framecurrent(target)
-		i = 1
-		while (i <= rows(K)) {
-			j = i
-			while (j < rows(K)) {
-				if (K[j + 1, 1] != K[i, 1]) break
-				j++
+	// The value labels, one st_vlmodify() for each variable, with the last of
+	// the rows for the same code, whose number is in last. back holds the rows
+	// whose text is not there afterwards as it was given.
+	k = 0
+	nback = 0
+	back = J(nset, 1, .)
+	sets = J(1, nv, "")
+	if (nset) {
+		sj = sj[|1 \ nset|]
+		sc = sc[|1 \ nset|]
+		q = order((sj, sc, (1::nset)), (1, 2, 3))
+		codes = J(nset, 1, .)
+		last = J(nset, 1, .)
+		r = 1
+		while (r <= nset) {
+			j = sj[q[r]]
+			m = 0
+			for (i = r; i <= nset; i++) {
+				if (sj[q[i]] != j) break
+				if (m == 0) m = 1
+				else if (sc[q[i]] != codes[m]) m++
+				codes[m] = sc[q[i]]
+				last[m] = sr[q[i]]
 			}
-			codes = strtoreal(K[|i, 2 \ j, 2|])
-			texts = J(j - i + 1, 1, "")
-			for (m = i; m <= j; m++) texts[m - i + 1] = asarray(Q, K[m, .])
-			st_vlmodify(K[i, 1], codes, texts)
-			i = j + 1
+			nopt = i - r
+			r = i
+			st_vlmodify(names[j], codes[|1 \ m|], ln[last[|1 \ m|]])
+			kept = st_vlmap(names[j], codes[|1 \ m|])
+			for (i = 1; i <= m; i++) {
+				if (kept[i] == ln[last[i]]) continue
+				nback++
+				back[nback] = last[i]
+				nopt--
+			}
+			if (nopt) {
+				k++
+				sets[k] = names[j]
+				st_local("_sqldta_nopt" + strofreal(k), strofreal(nopt))
+			}
 		}
-		st_framecurrent(cur)
+	}
+	st_framecurrent(cur)
+
+	// The rows left to the commands. Those of back come first, because a row of
+	// rest may be a later one for the same variable and code.
+	for (r = 1; r <= nback + nleft; r++) {
+		if (r <= nback) i = back[r]
+		else i = rest[r - nback]
+		x = strofreal(r)
+		st_local("_sqldta_t" + x, ty[i])
+		st_local("_sqldta_v" + x, (ty[i] == "datasetlabel" ? "_dta" : names[vj[i]]))
+		st_local("_sqldta_c" + x, (ty[i] == "valuelabel" ? strofreal(num[i], "%21.0g") : ""))
+		st_local("_sqldta_x" + x, ln[i])
 	}
 
-	for (m = 1; m <= cols(sets); m++) {
-		st_local("_sqldta_nopt" + strofreal(m), strofreal(asarray(N, sets[m])))
-	}
-	st_local("_sqldta_vlsets", invtokens(sets))
+	st_local("_sqldta_vlsets", _sqldta_join(sets, k, " "))
 	st_local("_sqldta_nskip", strofreal(nskip))
-	st_local("_sqldta_k", strofreal(k))
+	st_local("_sqldta_nvl", strofreal(nvl))
+	st_local("_sqldta_nvn", strofreal(nvn))
+	st_local("_sqldta_ndn", strofreal(ndn))
+	st_local("_sqldta_k", strofreal(nback + nleft))
 }
 
 void _sqldta_fail(string scalar msg)

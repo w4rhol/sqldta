@@ -9,13 +9,14 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.0.0, the first public release, was published on 22 Oct 2026 as the release v1.0.0, whose tag is on e9e6046, the first commit of this repository. The code of `src/` is that of archive 37e355f, whose test log showed 212 passed and 0 failed (Stata 19 SE, ODBC Driver 18), with only comments, version lines, the help file's text and the package description changed since (section 5).
 - The tests read only the fixtures that `tests/create_fixtures.sql` creates in `_sqldtaTesting` (CLAUDE.md, hard constraint 6). Their log at e9e6046, from a fresh clone of this repository on 22 Oct 2026 (Stata 19 SE, ODBC Driver 18), shows 220 passed and 0 failed, as did the log at ab7e6c9 on the archive's branch (section 5).
 - Earlier logs, in the archive, covered Stata 18 SE, and ODBC Driver 13 and SQL Server Native Client 11.0 as the template (section 8).
-- Not tried: Stata 16 and 17, which the maintainer does not have; ODBC Driver 17; installing from GitHub with `net install`, and `adoupdate` (section 5, step 13). The dialog is tried by hand only.
+- Not tried: Stata 16 and 17, which the maintainer does not have; ODBC Driver 17. Not reported: a first installation from GitHub with `net install` (section 5, step 13). The dialog is tried by hand only.
 - sqldta 1.1.0 renames the PropertyTypes Format and DataLabel to VariableFormat and DatasetLabel, and reads the old names as well; fixtures version 2. Its log at cc123bb, whose code is that of 27884a5, showed 220 passed and 0 failed, through ODBC Driver 13 as the template; the shorter note of a fallback driver, written after it, is untested. Merged in pull request #2; the tag v1.1.0 is on 63e7f14 (section 9).
 - sqldta 1.2.0: backward support for a predecessor's label table, `SQLDTA_LABELFALLBACK`, and `examples/data_properties_view.sql`; fixtures version 3. Its log at 7992273 showed 224 passed and 0 failed, through ODBC Driver 13 as the template, after the log at 600d792 had shown two faults of the tests. Merged in pull request #3; the tag v1.2.0 is on 7ea85f0 (section 10).
 - sqldta 1.3.0: DatasetDescription rows, `r(description)` and the dialog's description; fixtures version 4. Its log at 517b842 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #4; the tag v1.3.0 is on 32a11bf (section 11).
 - sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
-- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`, pull request #6: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
-- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. In pull request #6 with 1.3.2, to be merged and released as v1.4.0 (section 14).
+- sqldta 1.3.2, released with 1.4.0: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
+- sqldta 1.4.0: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. Merged with 1.3.2 in pull request #6; the tag v1.4.0 is on c20e901 (section 14).
+- sqldta 1.4.1, on the branch `claude/amazing-darwin-ewra6v`: notes, variable labels and value labels set in one pass, and the lists of columns made in Mata, for the wait before a load started from the dialog; and `sqlrand()` on split tables with long rows; fixtures version 8. Its log at e591cfa showed 235 passed and 0 failed, through ODBC Driver 13 as the template, after the logs at 76a8f6f, ef9d92f and 8ffa432 had shown two faults of the tests and three faults older than 1.4.1: a note too long for a characteristic, which was lost, and texts that `label variable` and `st_vlmodify()` do not keep. In pull request #7, opened on 24 Dec 2026 (section 15).
 
 ## 2. The archive
 
@@ -44,7 +45,7 @@ The maintainer runs Stata and SQL Server Management Studio (SSMS). Claude writes
 
 1. Claude commits and pushes to the session branch, says exactly what changed, and says what to run.
 2. The maintainer brings the clone up to date with RStudio's Git pane on a machine that has git: choose the session branch in the branch list, then click Pull. If the Git pane is missing, see below.
-3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm` and 123 in `sqldta_test_oldlabels` (fixtures version 5).
+3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm`, 500 in each of `sqldta_test_longa`, `sqldta_test_longb` and `sqldta_test_longc`, in `sqldta_test` and in `sqldta_alt`, 10,116 in `sqldta_test_notelabels`, 13,828 in `sqldta_test_morelabels` and 123 in `sqldta_test_oldlabels` (fixtures version 8).
 4. On the machine with Stata, which has no git, from the root of the clone, in a new Stata window: `do tests/test_sqldta.do`. The installed release is not touched (CLAUDE.md, Working method; docs/development.md). For interactive work, `do dev` switches a session to the clone's `src/`, and `do dev release` switches it back.
 5. The maintainer uploads `tests/test_sqldta.log`. Claude checks that its `branch:` and `commit:` lines, near the top, match the pushed head, then reads the result, fixes what failed, says exactly what changed, and waits for the next log.
 
@@ -99,7 +100,7 @@ Each item gives its evidence. "Log" means a test log run by the maintainer; a co
 5. `local ++x` fails when `x` is not defined (first log).
 6. `local x "a" "b"` strips the outer quotes; a list of quoted strings needs compound quotes.
 7. Locals defined inside a `frame name { }` block are still defined after it; sqldta relies on this throughout.
-8. Limits, from Stata's help: data labels and variable labels 80 characters; a value label 32,000 bytes; one note 67,784 bytes; 9,999 notes on `_dta` or on one variable; 100 frames; 135,600 bytes in a program; 264,392 characters in a macro in Stata/BE and 15,480,200 in Stata/MP.
+8. Limits, from Stata's help: data labels and variable labels 80 characters; a value label 32,000 bytes, of a longer text `label define` keeping the first 32,000 without an error (test 233 in the log of e591cfa); one note 67,784 bytes, although `c(charlen)` is one less (item 15); 9,999 notes on `_dta` or on one variable; 100 frames; 135,600 bytes in a program; 264,392 characters in a macro in Stata/BE and 15,480,200 in Stata/MP.
 9. In `frame name: command`, macros in the command, extended macro functions included, are expanded in the current frame before the prefix switches to `name` (log of archive fc0440b). `frame name: local t : type v` works, because there the extended macro function is part of the `local` command that runs in `name`. In a `frame name { }` block, each line is expanded inside the frame.
 10. Dialogs, from the dialog programming manual, the source of `dynamic_list_control.class` (version 1.0.2, in Stata 19's `ado/base/d`) and StataCorp's posts on Statalist (Linhart, 25 Mar 2003; Hassell, 14 Nov 2006; Crow, 15 Mar 2007):
     - COMBOBOX and LISTBOX have no documented member that replaces their items. A dialog's LIST is a class array that belongs to the dialog object, `.dlgname_dlg.listname`; before the controls exist, in PREINIT, a helper can fill it with `.Arrdropall` and `.Arrpush "item"`, and the controls are then created from it.
@@ -115,6 +116,13 @@ Each item gives its evidence. "Log" means a test log run by the maintainer; a co
 12. `dir "folder/s"` lists the entry of the folder `s` itself, and not the files in it; `dir "folder/s/*"` lists them.
 13. `net install` with an `F` line puts the file in the letter subfolder of its first letter, and a name that begins with an underscore goes to `_`; `findfile` searches the letter subfolders of each folder on the ado-path; `ado update` leaves a renamed copy of an installed file alone and puts the original back; `ado uninstall` removes the package's files, says nothing about one that is missing, and leaves a renamed copy (local runs at archive 37e355f).
 14. Release history, checked on 21 Oct 2026 from the help files whatsnew16, whatsnew16to17, whatsnew17to18 and whatsnew18to19 at www.stata.com: nothing that `src/` uses (237 function names, 210 command words, the frame commands, `odbc load` and its options, and the dialog's controls and options) is listed as new in Stata 17, 18 or 19 or in any update to Stata 16; the newest are the frame commands and `st_framecurrent()`, of Stata 16.0. Stata 17 lists no change to frames; Stata 18 added alias variables and sets of frames saved in one file, and Stata 19 `frames modify`; sqldta uses none. Updates to Stata 16 fixed faults that touch sqldta: on 02 Jul 2019, `odbc load` failing with r(682) when the ODBC driver was set to Unicode; on 30 Sep 2019, temporary frames staying in memory, and variables lost when an ado-file ended in another frame; on 01 Sep 2020, variables lost when a current frame with a temporary name was dropped as a program ended; on 17 Sep 2020, `odbc load` storing NaN. Hence the floor of an updated Stata 16 (CLAUDE.md, hard constraint 2). Release notes do not list every change in behaviour, and no test has run on Stata 16 or 17.
+15. Mata's `st_global()`, given a text longer than a characteristic holds, stores nothing, shows "characteristic contents too long" and does not stop (log of 76a8f6f), although its manual entry says that it truncates the text. sqldta cuts such a text itself, to `c(charlen)` bytes. That is 67,783 in the maintainer's Stata 19, against 67,784 in the manual's table of limits; of a text one byte longer nothing was kept (test 230 in the log of 8ffa432).
+16. `profiler clear` stops with r(4012), "__profile: name not found", while nothing has been profiled in the session (log of 76a8f6f). `profiler on`, `profiler off` and `profiler report` do not need it first.
+17. `label values` widens a variable's display format to the longest label, unless `nofix` is given (its manual entry); the manual says nothing of the kind about Mata's `st_varvaluelabel()`, so sqldta uses the command. Mata's `tokens()` splits at blanks alone, not at tabs, so a list that a do-file continues on a second line, indented with tabs, has its tabs made blanks first.
+18. A loop in Stata's own language over the columns of a table, which adds a word to a macro, or looks for one in it, for each column, is slow for a wide table: describing the table of 1,001 columns took 2.15 s, of which the data query took 0.11 (log of 76a8f6f). sqldta has no such loop over all the columns since 1.4.1 (section 15), and the same table took 1.22 s in the log of ef9d92f and 0.72 s in that of 8ffa432.
+19. The command `label variable` cuts its text at 80 characters, ends it at a binary zero, and keeps blanks at both ends, tabs, line breaks, `$`, `//`, `/*` and a backquote inside the text. A text in which compound double quotes do not pair goes wrong: one that held `"'` was refused, and one that ended in a backquote got `"'` added to it (test 231 in the log of ef9d92f). Since 1.4.1 sqldta sets variable labels with `st_varlabel()`, which kept all 27 of test 231 as they are stored (log of 8ffa432), and value labels with `st_vlmodify()` (item 21). A data label with such a text still goes through `label data`, because the manual lists no Mata function that sets one; it is known, rare and not fixed.
+20. `ustrregexm()` compiles its pattern each time it is called, and classes such as `\p{L}` make that slow. Timed outside Stata with ICU, the Unicode library that Stata's manual names (its entry on locales), the pattern of a variable name took 0.33 to 0.63 ms in versions 52 to 63 and about 0.1 ms in versions 67 to 74, and the same pattern with ASCII ranges under 0.01 ms in each. In the log of ef9d92f, reading the columns took 0.5 ms a column on the tables of 103, 1,001 and 2,001 columns alike. Which version Stata has is not known. `_sqldta_isvarname` uses the pattern only for a name with characters outside ASCII; in the log of 8ffa432, reading the columns of the same three tables took 0.05 to 0.06 ms a column.
+21. Mata's `st_vlmodify()` does not keep a text that is a single blank, and reports nothing. Of the 26 texts that test 233 gives it, the blank was the only one not there afterwards, by `st_vlmap()`, by `st_vlload()` and by the count of `label list` (log of e591cfa); it is also the one that failed test 231 in the log of 8ffa432, which gave it the same 26 texts and a plain one. The command `label define` keeps the blank, and failed on three others, in which compound double quotes do not pair, two of them texts that end in a backquote. sqldta uses `st_vlmodify()`, reads each value label back with `st_vlmap()`, and leaves a row whose text is not there as it was given to `label define`; all 26 were then as they are stored. By their source, releases 1.0.0 to 1.4.0 gave such a text to `st_vlmodify()` without reading it back, so they lost a value label of one blank without a message.
 
 ### 4.2 odbc load and the drivers
 
@@ -162,7 +170,9 @@ Other findings:
 - SQL Server compiles a batch as a whole. A statement that names a column that an existing table does not have fails when the batch is compiled, before any statement of the batch runs, so a DROP earlier in the same batch does not help; a table that does not exist yet is resolved when the statement runs. So a script that recreates its objects drops them in a batch of their own first (CLAUDE.md, Coding conventions).
 - `ORDER BY` of text follows the database's collation, under which a full stop and an underscore may sort either way round; Link rows without a number are followed in the order of their PropertyText, so the fixtures keep two linked tables in `ref`, whose name sorts before `sqldta_` under any collation (section 5).
 - One SELECT can have at most 4,096 columns, and an ordinary table 1,024 ([Maximum capacity specifications for SQL Server](https://learn.microsoft.com/en-us/sql/sql-server/maximum-capacity-specifications-for-sql-server), searched on 23 Dec 2026).
-- A sort needs a work table that holds every column of the rows sorted, and a query that needs a work table whose rows would be longer than 8,060 bytes, counting columns of fixed length in full, stops with error 8618 ([Maximum Row Size and Query Hints](https://learn.microsoft.com/en-us/archive/blogs/craigfr/maximum-row-size-and-query-hints), read through a search on 23 Dec 2026). What it may mean for `sqlrand()` is in section 6.
+- A sort keeps its rows in a work table, and a hash join can, and a row of a work table can have at most 8,060 bytes, or 8,094 in the words of the message. If the columns of fixed length, counted in full, pass that, no plan is found and the query stops with error 8618; if only some rows turn out too long, it stops while it runs, with error 511, "Cannot create a row of size ..." ([Maximum Row Size and Query Hints](https://learn.microsoft.com/en-us/archive/blogs/craigfr/maximum-row-size-and-query-hints) and [Troubleshooting error 511 using XEvents](https://learn.microsoft.com/en-us/archive/blogs/sqlserverfaq/troubleshooting-error-511-using-xevents), read through searches on 23 Dec 2026). `sqlrand(2)` on the generated table split in two, which sorted the joined rows, stopped the second way, with a row of 9,221 bytes, r(682) (test 232 in the logs of ef9d92f and 8ffa432). Since the change after those logs, the sample of a split table is drawn before the join (CLAUDE.md, Split tables), and the same command loads its two rows (log of e591cfa).
+- Columns of variable length can be moved out of a row that would be too long, with a pointer of 24 bytes left in the row ([Row-Overflow Data Exceeding 8 KB](https://learn.microsoft.com/en-us/previous-versions/sql/sql-server-2008-r2/ms186981(v=sql.105)), read through a search on 23 Dec 2026), so a fixture that is to pass the limit needs many short columns or columns of fixed length. `sqldta_test_longa` and the two tables linked to it have one char(3700) and forty varchar(10) columns each.
+- `OUTER APPLY (SELECT TOP (1) ...)` most likely gives nested loops, because the optimiser has no rule that turns this form into another kind of join ([an answer on Microsoft's question site](https://learn.microsoft.com/en-us/answers/a/477921), read through a search on 23 Dec 2026). sqldta uses it for a random sample of a table with two or more linked tables. With it, samples of a generated table of long rows split in three loaded, without an index and with primary keys (tests 235 and 236 in the log of e591cfa).
 - `ROW_NUMBER() OVER (PARTITION BY ...)` takes an `nvarchar(max)` column: the label query of a split table partitions by PropertyText cast to that type, and tests 36 to 39, 228 and 229 passed (log of 0c2387c).
 - Trailing spaces: `char(n)` and `nchar(n)` are padded with spaces to `n`, and ODBC returns the padding. Comparisons with `=` ignore trailing spaces, and `LEN()` counts characters without them, whereas `DATALENGTH()` counts bytes with them. With the default ANSI_PADDING ON, a `varchar` value keeps any trailing spaces it was stored with.
 - sqldta is specific to SQL Server (`TOP`, `NEWID()`, brackets, `N'...'`, `OBJECT_ID()`, collations), and its column query reads `sys.all_columns`; SQL Server's documentation advises against INFORMATION_SCHEMA for finding the schema of an object.
@@ -230,7 +240,7 @@ The maintainer created `_sqldtaTesting`, ran `tests/create_fixtures.sql` in SSMS
 | 10 | Copy: the approved tree alone, in a new empty repository, one commit, pushed to `main` | Claude | done, 22 Oct 2026: e9e6046 |
 | 11 | Check, fresh clone and test run, while private | Claude; maintainer | done, 22 Oct 2026: 220 passed, 0 failed at e9e6046 |
 | 12 | Make public; a ruleset that blocks deletion and force pushes on `main` | maintainer | done, 22 Oct 2026 |
-| 13 | `net install` from GitHub into a temporary folder | maintainer | in part: the files that GitHub serves checked; installed from a clone; from GitHub, and `adoupdate`, to try |
+| 13 | `net install` from GitHub into a temporary folder | maintainer | in part: the files that GitHub serves checked; installed from a clone; an installed copy updated with `adoupdate`, 23 Dec 2026 (section 6); a first installation from GitHub not reported |
 | 14 | Release v1.0.0 on GitHub, which makes the tag; the site's copy updated | maintainer; Claude drafts the notes | the release published, 22 Oct 2026; the site's copy to be updated from GitHub |
 | 15 | Record in this repository; archive `sqldta-dev` | Claude; maintainer | archived, 22 Oct 2026; this record in the first pull request |
 | 16 | The benchmark on generated tables, as the first pull request | Claude; maintainer | to do |
@@ -239,7 +249,7 @@ The fixtures of the earlier design were dropped from the databases that held the
 
 ## 6. Open questions and work after the release
 
-- Installing from GitHub with `net install`, and updating with `adoupdate`, have not yet been tried in Stata (section 5, step 13). When they have, record the result here and in section 5.
+- A first installation from GitHub with `net install` has not been reported (section 5, step 13). Updating has: on 23 Dec 2026, after the release of 1.4.0, the maintainer, who had been given `adoupdate sqldta, update`, wrote that it was merged, updated and working. `ado update` takes a package from where it was installed from, which was not said to be GitHub or a clone.
 - The site's view over its label table of another layout still gives the PropertyTypes Format and DataLabel. Its updated definition, which gives VariableFormat and DatasetLabel, is to be run at the site once every copy of sqldta that reads the view is at 1.1.0 or later, since 1.0.0 does not read the new names (section 9).
 - The benchmark on generated tables, in `sqldta_bench` of `_sqldtaTesting`: tables of many rows, many columns, character columns, date-time columns, bigint and wide decimal columns, many value-label rows, and a columnstore copy, made by `tests/create_bench_tables.sql` with the generator of the fixtures at a scale set at its top; and `tests/benchmark.do`, which compares the clone's `src/` with the latest release, installed from its tag into a temporary folder, and with `odbc load` alone, in one Stata session, switching by the ado-path and `discard`. Its results can be recorded here and in pull requests, because they are on generated data.
 - Whether sqldta should offer to load columns whose names are not valid Stata names under names made valid, such as with `strtoname()`, with the original names in variable labels; the design leaves them out (CLAUDE.md, Column selection). The maintainer is willing to come back to it as an improvement after the first release (archive 6446af4, 21 Oct 2026).
@@ -249,18 +259,18 @@ The fixtures of the earlier design were dropped from the databases that held the
 - Since 23 Oct 2026 the maintainer's Stata cannot find ODBC Driver 18, does not connect through Driver 17 either, and connects through Driver 13 (section 9). When Driver 18 is available again, run the tests through it, so that 1.1.0 has a log through Driver 18 as well.
 - Whether to add a Char type for other characteristics, with the name in PropertyCode and the value in PropertyText.
 - Whether `_sqldta_odbc` should also put `clear` and the connection before `exec()`; sqldta's own clearing of the target frame already avoids the error (test 168), so this is not needed for correctness.
-- Whether the description in the dialog is fast enough on tables with many label rows. On 23 Dec 2026 the maintainer reported that a load started with OK or Submit begins only once the description has been read, which is noticeable for such a table (section 13). Where the time goes has not been measured. To find out, for one such table, after `set rmsg on`: `sqldta if 0, database(MyDatabase) dataset(dbo.MyTable) frame(t) clear` with `labels(none)`, with `labels(varnotes)` and with every label type. Notes are applied one at a time by a loop of Stata commands, which could move to Mata; and the description could make fewer connections, for example by not running sqldta itself.
-- Whether `sqlrand()` works on a split table of very many columns. `ORDER BY NEWID()` sorts the joined rows, which can be longer than 8,060 bytes although each table's are not (section 4.3). Not tried. If it stops with error 8618, the sample could be drawn from the main table's rows before the join.
+- Whether a plain load of a table split in three or more can stop because the joined rows are long. The tables are joined with LEFT JOIN, for which SQL Server may choose a hash join that keeps rows joined already in a work table (section 4.3). Full loads of three generated tables of long rows, of 500 rows each, did not stop, without an index and with primary keys, with and without a filter (tests 235 and 236 in the log of e591cfa). Which kind of join SQL Server chose for them is not known, and it may choose another for larger tables. If a load is ever reported to stop with `Cannot create a row of size ...`, the linked tables could be looked up with OUTER APPLY in a full load as well, which may be slow for linked tables without an index on the key.
+- `sqlrand()` still stops on a table or a view that is not split, if a row is longer than 8,094 bytes, as in a view that joins wide tables. The help file and docs/setup.md say what to do: load fewer columns, or describe the tables with Link rows.
 - An optional GitHub Actions check on pull requests that fails when a commit's author or committer address is not one of the allowed noreply addresses, or when a file contains a term from a list kept as a repository secret, printing only file names and line numbers.
 
 ## 7. Tests
 
-`tests/test_sqldta.do` has 228 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
+`tests/test_sqldta.do` has 235 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
 
 | Tests | Cover |
 |---|---|
 | 1 to 35 | on the generated known table: loading into a new or the current frame, refusal without `clear`, `clear`, a table that does not exist, each label option through the default label table `ref.DataProperties`, no labels, a missing label table, the settings, `sqlselect()` with `lowercase` and in mixed case, `sqlwhere()`, `sqlrand()`, the default and required server, the connection template and `dsn()`, abbreviations, dates through both drivers, no leftover frames, the returned results, exact text from the fixture label table (31 to 34), `%database%` |
-| 36 to 48 | Link-row joins with `sqlselect()`, `sqlrand()` and labels, a repeated key, `sqlselect()` wildcards, commas, unknown names, case and reserved words, skipped-row counting, VariableFormat and DatasetLabel rows, notes in PropertyCode order |
+| 36 to 48 | Link-row joins with `sqlselect()`, `sqlrand()`, whose rows must be rows of the full load, and labels, a repeated key, `sqlselect()` wildcards, commas, unknown names, case and reserved words, skipped-row counting, VariableFormat and DatasetLabel rows, notes in PropertyCode order |
 | 49 to 80 | the `if` qualifier, each expression compared with a full load followed by `keep if`; an unsupported expression; `if` with `sqlwhere()` |
 | 81 to 100 | the data-type tables: the `if` qualifier on each supported type, `bigint` conversion, refusal of the types still unsupported, labels on several types, among them a format and a data label from rows under the old names Format and DataLabel (100) |
 | 101 to 112 | how sqldta loads each type, and the same values through the template and the DSN |
@@ -270,7 +280,7 @@ The fixtures of the earlier design were dropped from the databases that held the
 | 168 | `clear` into a frame that holds data, for the wide fixture table and the types table |
 | 169 to 179 | bit, and the `if` qualifier on it |
 | 180 to 190 | text columns as they are and with `unicode()`; date-times as numbers against the text method, and `SQLDTA_DTTEXT`; the label step on `sqldta_test_lbl` |
-| 191 to 199 | the dialog helper: `r(default)` from `SQLDTA_DEFAULTDB`, the text of each column, the time of a description (shown, not checked), two servers when `TEST_SERVER2` is set (checked, not shown), Find, a table with no valid column name |
+| 191 to 199 | the dialog helper: `r(default)` from `SQLDTA_DEFAULTDB`, the text of each column, the time of a description and where it goes (shown, not checked), two servers when `TEST_SERVER2` is set (checked, not shown), Find, a table with no valid column name |
 | 200 | the strings of `src/sqldta.dlg` |
 | 201 | tables of the same name in `sqldta_test` and `sqldta_alt`, each with its own rows and linked table, and a linked table in `ref` |
 | 202 | a label table without the columns of the layout, `sqldta_test_otherlayout` |
@@ -281,9 +291,15 @@ The fixtures of the earlier design were dropped from the databases that held the
 | 227 | the helper's actions with no dialog open end without an error |
 | 228 | a table split across five: the linked tables joined in the order of PropertyCode as a number, one without a number last, one given twice joined once; the order of the variables; a column that three of the tables have |
 | 229 | the same tables: which table's data label, variable label, value labels and description apply, the order of the notes, and the dialog's text; a view that has only Link rows |
-| 230 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
+| 230 | the notes of `sqldta_test_notes`, 10,000 generated variable notes and some of awkward text, each compared with what the commands of sqldta 1.4.0 give; three notes longer than a characteristic holds, two of them of characters of two bytes, of which one is cut inside a character; `c(charlen)`, and the time of each way (shown, not checked) |
+| 231 | the variable labels of `sqldta_test_varlbl`, of awkward or long text, each compared with the text as it is stored |
+| 232 | `sqldta_test_widea`, a generated table of 2,001 columns split in two, with 13,765 label rows: the values, order, types, labels, formats and notes of every column, by the rules of the fixtures; `sqlselect()` on it over two lines with tabs and wildcards; `sqlrand()` on it, alone and with a filter on the second table; the time with and without labels (shown, not checked) |
+| 233 | the texts of test 231 as value labels, each compared with the text as it is stored; a text of 40,000 characters, which `label define` decides; which texts `st_vlmodify()` and `label define` do not keep (shown, not checked) |
+| 234 | `sqlrand()` on `sqldta_test_rep`, whose key repeats and is missing in some rows, with two linked tables and, through a view, with one |
+| 235, 236 | `sqlrand()` on `sqldta_test_longa`, a table of long rows split in three, without an index and with primary keys; what a full load of it gives (shown, not checked) |
+| 237 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
 
-Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 230, the data-type tables and the known table are loaded into frames and left there for inspection.
+Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 237, the data-type tables and the known table are loaded into frames and left there for inspection.
 
 ## 8. History of test logs
 
@@ -300,6 +316,10 @@ Before test 204, the type report shows the server's version, compatibility level
 | 28 Oct 2026 | 517b842 (branch `claude/quirky-brown-w7d5xx`; sqldta 1.3.0), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | fixtures version 4; `r(description)` and the dialog's description (tests 164, 165, 225 and 226) (section 11) |
 | 29 Oct 2026 | 7be9f62 (branch `claude/quirky-brown-w7d5xx`, pull request #5; sqldta 1.3.1), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | the third pass over the dialog's layout; test 200 on the new dialog file (section 12) |
 | 23 Dec 2026 | 0c2387c (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.0, with 1.3.2), Stata 19 SE, template through ODBC Driver 13 | 228 passed, 0 failed | fixtures version 5; the dialog's helper without a dialog (test 227), the order of linked tables (228) and the first table's label rows (229) (sections 13 and 14) |
+| 23 Dec 2026 | 76a8f6f (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.1, with only the notes moved to Mata), Stata 19 SE, template through ODBC Driver 13 | 227 passed, 2 failed | fixtures version 6; test 196 stopped at `profiler clear`, a fault of the test; test 230 showed that a note longer than 67,784 bytes was lost (section 15) |
+| 23 Dec 2026 | ef9d92f (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.1, with the lists of columns moved to Mata), Stata 19 SE, template through ODBC Driver 13 | 229 passed, 2 failed | fixtures version 7; every value and label of the wide pair right (test 232); test 230 expected a note one byte too long; test 231 found a fault of `label variable`, older than 1.4.1; `sqlrand()` stopped on the wide pair (section 15) |
+| 23 Dec 2026 | 8ffa432 (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.1, with the label rows ordered and set in Mata), Stata 19 SE, template through ODBC Driver 13 | 230 passed, 1 failed | fixtures version 7; every variable label as stored; of the same texts given to `st_vlmodify()` by test 231, one was not read back as it was given; descriptions shorter again; `sqlrand()` stopped on the wide pair again (section 15) |
+| 24 Dec 2026 | e591cfa (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.1, with value labels read back and the sample of a split table drawn before the join), Stata 19 SE, template through ODBC Driver 13 | 235 passed, 0 failed | fixtures version 8; every value label as stored, and the text that `st_vlmodify()` does not keep, a single blank (test 233); random samples of split tables with long rows, and with a key that repeats (38, 232, 234 to 236); full loads of three tables of long rows (section 15) |
 
 ## 9. Version 1.1.0: VariableFormat and DatasetLabel
 
@@ -444,7 +464,7 @@ Reading the code showed a second gap. The dialog's handlers do nothing while the
 
 ### Decisions
 
-The maintainer approved two changes on 23 Dec 2026: the helper stops without a message once the dialog is closed, and a choice made while a table is described is acted on when the description ends. CLAUDE.md, under Dialog, gives the design and the alternative not taken. A third, a faster description, waits for timings (section 6).
+The maintainer approved two changes on 23 Dec 2026: the helper stops without a message once the dialog is closed, and a choice made while a table is described is acted on when the description ends. CLAUDE.md, under Dialog, gives the design and the alternative not taken. A third, a faster description, was left for later (section 15).
 
 ### What changed
 
@@ -515,8 +535,160 @@ The Link and label queries were built from the lines of `src/sqldta.ado` by a sc
 | 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 5); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | done, 23 Dec 2026: the log at 0c2387c (below) |
 | 3 | Fix what fails, until a log passes on the head | Claude; maintainer | not needed |
 | 4 | Confirm the decisions above, or change them | maintainer | done, 23 Dec 2026 |
-| 5 | Pull request into `main`, merged with a merge commit; release v1.4.0 | Claude; maintainer | pull request #6 opened 23 Dec 2026; to be merged and released |
+| 5 | Pull request into `main`, merged with a merge commit; release v1.4.0 | Claude; maintainer | done, 23 Dec 2026: pull request #6, merged as c20e901; the release v1.4.0 has its tag there |
 
 ### The log
 
 - 0c2387c, 23 Dec 2026, through ODBC Driver 13 as the template: the branch and commit lines matched; fixtures version 5; 228 passed and 0 failed. Without a dialog, every action of the helper ended with r(0) and no message (test 227). The five tables gave the links, variables, labels and description expected (tests 228 and 229). `sqlrand()` on a very wide split table is still not tried (section 6).
+
+## 15. Version 1.4.1: a wide table with many label rows
+
+### The question
+
+On 23 Dec 2026, after the release of 1.4.0, the maintainer came back to the third proposal of section 13, a faster description, and asked what it meant and whether it could be addressed. Stata runs one queued command at a time, so a load started with OK or Submit begins only when the description of the table has been read. The description is `sqldta if 0` with every label type, so whatever sqldta itself spends on a table is spent twice: in the description, and in the load.
+
+### The first change, at 76a8f6f: the notes
+
+Notes were the only label rows still applied by a loop that grew with many rows of one kind: Mata put the type, variable, code and text of each in four macros, and the loop then ran over a dozen Stata commands for it. `_sqldta_lblprep` has since set every note in one pass, with the same notes, order and counts. Test 230 compares them with what the commands of 1.4.0 give, on a table made for it, `sqldta_test_notes`, with 10,000 variable notes.
+
+### The log at 76a8f6f, and a profile
+
+The maintainer ran the tests on 23 Dec 2026 (Stata 19 SE, ODBC Driver 13 as the template; the branch and commit lines matched), and Stata's `profiler` on the description of a table of their own.
+
+- 227 passed and 2 failed.
+- Test 196, `dlg_describe_time`, r(4012): `profiler clear` stops when nothing has been profiled yet (section 4.1, item 16). A fault of the test, before it could show the time of each program. `capture` now goes before that command.
+- Test 230, `notes_many`, r(9): of a note of 70,005 bytes nothing was kept, although it was counted as applied (section 4.1, item 15). The commands of 1.4.0 lose it in the same way, with the message hidden by `capture`, so this is older than the change. sqldta now cuts such a text to the 67,784 bytes that fit, or a few bytes fewer if the cut would fall inside a character.
+- The notes: on `sqldta_test_notes`, a load took 0.50 s without labels and 1.03 s with its 10,112 notes, and applying the notes alone with the commands of 1.4.0 took 0.74 s.
+- Time of a description: 0.59 s for `sqldta_test_lbl` (22 columns), 2.15 s for `sqldta_test_wide` (1,001 columns), 0.52 s for the types table (31), 0.50 s for the known table (11) and 1.26 s for `sqldta_test_notes` (103). For the table of 1,001 columns the data query alone took 0.11 s, so the time was not in making the variables.
+- The profile, of a wide split table with many label rows, showed more of the time in the loops over the columns than in anything else, then in the label step, and less in all the queries together. Its figures are of a site's table and are not recorded here.
+
+### The second change: the lists of columns, and the variable labels
+
+Decided by Claude on that evidence, for the maintainer to confirm: the loops over the columns go to Mata, with the same results, because every load of a wide table gains and nothing that the maintainer decided changes.
+
+- `src/sqldta.ado`: the lists that `_sqldta_columns`, `_sqldta_select` and `_sqldta_convert` made with loops are made by the Mata functions `_sqldta_colprep`, `_sqldta_pick` and `_sqldta_fmtprep`; `_sqldta_sellist` and `_sqldta_joinlist` make the select list and the list of the join; the programs `_sqldta_selectlist`, `_sqldta_colexpr` and `_sqldta_varnames` are gone, and `_sqldta_colexpr` is now a Mata function. The loop that is left in `_sqldta_convert` runs over the string columns to convert alone. In the label step, `st_varlabel()` sets the variable labels that `label variable` is sure to take as they are, and `label values` runs in one frame block (CLAUDE.md, Labels and Column selection).
+- `tests/create_fixtures.sql`: fixtures version 7. `sqldta_test_widea` and `sqldta_test_wideb`, a generated table of 2,001 columns split in two, of eleven types, whose values and 13,765 label rows go by rules; `sqldta_test_varlbl`, for variable labels of awkward or long text; their label rows are in `sqldta_test_morelabels`. `sqldta_test_notes` has a second note that is too long, whose cut falls inside a character.
+- `tests/test_sqldta.do`: tests 196 and 230 corrected, and 196 describes the wide pair as well; test 231, the variable labels against `label variable`; test 232, every value and label of the wide pair against the rules of the fixtures; `clear mata` is 233.
+- The help file (the first 80 characters of a variable label, and the length of a note), `docs/development.md`, and the README's version line. The Distribution-Date is 20261224, because 1.4.0 has 20261223 and `ado update` compares the dates.
+
+### The log at ef9d92f, and a second profile
+
+The maintainer ran the fixtures script, the tests and the profile of the same table again on 23 Dec 2026 (Stata 19 SE, ODBC Driver 13 as the template; the branch and commit lines matched; fixtures version 7).
+
+- 229 passed and 2 failed. Test 196 passed, and showed the time of each program; test 232 passed, with every value and label of the wide pair right.
+- Test 230, `notes_many`, r(9): the test cut its own copy of the first long text to 67,784 bytes, the manual's limit, and sqldta to `c(charlen)`, which is one less (section 4.1, item 15). A wrong expectation of the test.
+- Test 231, `labels_text`, r(9): the label of x20, which ends in a backquote, had two characters more than the text, and that of x12, which holds `"'`, was refused. Both ways of applying them gave the same, because both used `label variable` (section 4.1, item 19). So this is older than 1.4.1, and the help file's words, that label text is applied exactly as stored, were not true of such a text.
+- Time of a description: 1.22 s for `sqldta_test_wide`, against 2.15 s in the log of 76a8f6f; 1.25 s for `sqldta_test_notes`; 3.39 s for the wide pair of 2,001 columns. The types table took 1.03 s against 0.52, and the known table 0.82 against 0.50, which no change to the code explains; compare them in the next log.
+- For the wide pair, the profile of test 196 gave 3.00 s in all: 0.98 s in `_sqldta_columns`, 0.85 s in seven queries, 0.44 s in `_sqldta_apply` and 0.27 s in `_sqldta_labels`. A load of the wide pair took 1.87 s without labels and 2.84 s with them (test 232).
+- `sqlrand(2)` on the wide pair stopped with r(682) (section 6).
+- The profile of the maintainer's table: the time in the loops over the columns was gone, and the whole was shorter, but not as much as Claude had estimated. What was left was, first, the label step, then the queries, then `_sqldta_columns`, then the filling of the dialog's lists. Its figures are of a site's table and are not recorded here.
+
+### The third change: the order of the label rows, and the names of columns
+
+- `_sqldta_labels` put the rows in order with Stata's own `generate`, `egen`, `replace` and `sort`, and `_sqldta_lblprep` then consulted associative arrays several times for every row. `_sqldta_lblprep` now takes the rows as the server returns them, looks a column up once for each run of rows with the same name, orders the rows with one `order()`, and applies them in one pass. Counted by the interpreter below, each value-label row needs 0.2 calls of the `asarray` functions in place of 8.2, and each note none in place of 2.
+- Every variable label is set with `st_varlabel()` and nearly every value label with `st_vlmodify()`, whatever its text, which removes the fault that test 231 found (CLAUDE.md, Labels). `_sqldta_plainlabel`, which chose the texts safe for a command, is gone.
+- `_sqldta_isvarname` decides a column name in ASCII without a regular expression (section 4.1, item 20). A name in ASCII that ends in a line break is now refused; the pattern let it through.
+- `_sqldta_dlg_sentence` looks at the last byte of a note, not its last character.
+- Not changed in what users see, but different: the value-label sets are made and attached in the order of the variables, not of their names; and a VariableNote row without a ColumnName, which is skipped, no longer has a say in whether the dataset notes are ordered as numbers or as text.
+- `tests/test_sqldta.do`: test 230 takes the length from `c(charlen)` and shows the bytes of each note of `na`; test 231 compares each label with the text as it is stored, and gives the same texts to `st_vlmodify()`. The fixtures are unchanged, at version 7.
+- The help file and `docs/setup.md`: the length of a note, and what happens to `sqlrand()` on a split table with long rows.
+
+### The log at 8ffa432, and a third profile
+
+The maintainer ran the tests and the profile of the same table again on 23 Dec 2026 (Stata 19 SE, ODBC Driver 13 as the template; the branch and commit lines matched; fixtures version 7), and wrote that it was looking good and that `sqlrand()` would need to be fixed as well.
+
+- 230 passed and 1 failed: test 231, `labels_text`, r(9). All 27 variable labels were as they are stored. What failed is the end of the test, where the test itself gives the same texts to `st_vlmodify()`: one of the 27 was not read back as it was given (section 4.1, item 21). sqldta sets value labels with the same function, so it would have lost such a label without a message. Before the third change that could happen, in every release, to a text without a line break, `` `" `` or `"'`, such as a single blank; since then, to any text.
+- Tests 230 and 232 passed: every note was the same as through the commands of 1.4.0, and every value and label of the wide pair was right.
+- Time of a description: 0.72 s for `sqldta_test_wide`, against 1.22 s in the log of ef9d92f and 2.15 s in that of 76a8f6f; 1.01 s for `sqldta_test_notes`, against 1.25 and 1.26 s; 1.59 s for the wide pair, against 3.39 s. The types and known tables took 0.54 s each, about as in the log of 76a8f6f, so it was not the code that slowed them in between.
+- For the wide pair, the profile of test 196 gave 1.59 s in all, against 3.00 s: 0.86 s in the queries, 0.20 s in `_sqldta_apply`, 0.12 s in `_sqldta_dlg_describe` and 0.11 s in `_sqldta_columns`. A load of it took 0.83 s without labels and 1.80 s with them, against 1.87 and 2.84 s (test 232).
+- `sqlrand(2)` on the wide pair stopped with r(682), as before.
+- The profile of the maintainer's table was shorter again. What is left is, first, the queries, then the filling of the dialog's lists, then the label step. Its figures are of a site's table and are not recorded here.
+
+### The fourth change: value labels read back, and random samples of split tables
+
+- `src/sqldta.ado`, value labels: `_sqldta_lblprep` reads the labels of each variable back with `st_vlmap()`, and a row whose text is not there as it was given goes to `label define` (CLAUDE.md, Labels).
+- `src/sqldta.ado`, `sqlrand()` on a split table: the sample is drawn before the linked tables are joined to it, with the new program `_sqldta_keyunique` and a second list from `_sqldta_joinlist` (CLAUDE.md, Split tables). A table that is not split is sampled as before.
+- `tests/create_fixtures.sql`: fixtures version 8. `sqldta_test_varlbl` has two more columns, `xv` and `xw`, for value labels of the texts of its variable labels. `sqldta_test_rep`, with a key that repeats and is missing in some rows, two linked tables and a view linked to one of them. `sqldta_test_longa`, `sqldta_test_longb` and `sqldta_test_longc`, a table split in three with 500 rows, of which the joined rows of any two are 8,368 bytes long, once in `sqldta_test` without an index and once in `sqldta_alt` with primary keys. `sqldta_test_notes` has a third note that is too long, so that the cut falls inside a character whether `c(charlen)` is odd or even.
+- `tests/test_sqldta.do`: tests 38 and 232 compare the rows of a sample with the full load; 231 is for variable labels alone, and the new 233 for value labels; 234 to 236 are for `sqlrand()`; `clear mata` is 237.
+- The help file and `docs/setup.md`: `sqlrand()` on a split table, an index on the key of each table, and what to do when SQL Server cannot sort a long row; `docs/development.md`: the new fixtures and tests.
+
+### The log at e591cfa
+
+After running the fixtures script, the maintainer ran the tests on 24 Dec 2026 (Stata 19 SE, ODBC Driver 13 as the template; the branch and commit lines matched; fixtures version 8).
+
+- 235 passed and 0 failed.
+- Value labels: all 26 texts of test 233 were as they are stored. The one that `st_vlmodify()` does not keep by itself is a single blank (section 4.1, item 21). Reading the labels back takes no time that shows: `_sqldta_apply` took 0.21 s for the wide pair, against 0.20 s in the log of 8ffa432.
+- `sqlrand(2)` on the wide pair, which stopped in the two logs before, loaded two rows in 1.15 s without labels, with the values of the full load in all 2,001 columns; a filter on the second table held (test 232).
+- Samples of the table of long rows split in three took from 0.73 to 0.92 s, without an index and with primary keys, and full loads of it from 0.64 to 0.97 s (tests 235 and 236). So the full loads, which were shown only, did not stop (section 6).
+- Time of a description: 0.73 s for `sqldta_test_wide`, 0.77 s for `sqldta_test_notes` and 1.67 s for the wide pair, against 0.72, 1.01 and 1.59 s. A load of the wide pair took 1.05 s without labels and 1.35 s with them, against 0.83 and 1.80 s.
+- Compared test by test with the log of 8ffa432, nothing else that the tests display differs, except as the new fixtures explain.
+
+With the log, the maintainer wrote that `sqlrand()` seems to work on a linked data set, and asked what a failure would look like. There are two kinds. The load stops with r(682), no data, and the message `Cannot create a row of size ...`; that was the fault, and only a table whose joined rows are longer than 8,094 bytes had it. Or it loads the wrong rows without a message: fewer than asked for, although the table has more; the same row twice; the columns of a linked table empty or those of another row; or the same rows on every run. Tests 38, 232 and 234 to 236 are for the second kind: they check the number of rows, that no row comes twice, and every value of every sampled row, and tests 235 and 236 that two samples differ.
+
+### Not built: a description without the labels of the columns
+
+The dialog could describe a table without the label rows of its columns, and read those the first time that a column is clicked, or a word is typed in Find, for that table. A table chosen on the Import tab and loaded at once would then not wait for them, nor for the data query, whose only use in a description is to make the variables that the labels are put on. It changes the decision of 20 Oct 2026 that a click makes no query (CLAUDE.md, Dialog): the first click on each table would wait instead. It is the maintainer's to decide. On 23 Dec 2026, with the third profile, the maintainer wrote that it was looking good and did not ask for this, so the dialog is as it was.
+
+### Checks made without Stata or SQL Server
+
+What was done before each log, with tools written in Python for the session, which are not in the repository:
+
+- An interpreter of the part of Mata that sqldta uses, made from the manual's entries, ran the new source as it is written. The loops of 76a8f6f, ported to Python by hand, and the new functions gave the same lists for 12,000 random tables, and the same labels, formats, notes and counts for 49,207 random sets of label rows. Of seven faults put into the new source on purpose, six were noticed; the seventh, a label whose 80th character is a blank, depends on what `label variable` does with it, and test 231 has it.
+- The wide pair was followed from its column query to its last label, with the values that the statements in `tests/create_fixtures.sql` give: every variable passed the check of test 232, with the counts that it expects, 780 value-label sets, 2,001 variable labels, 200 formats, 10,000 variable notes, 2 dataset notes and none skipped.
+- `tests/create_fixtures.sql`, the statements that it builds as text, and the query for the wide pair parse without error in ScriptDom.
+
+For the third change, in the same way:
+
+- The statements that put the rows in order at ef9d92f, ported to Python by hand, followed by its `_sqldta_lblprep`, run as written, and the new `_sqldta_lblprep`, run on the rows in a random order, gave the same labels, formats, notes, counts and description for 53,956 random sets of label rows. With text of any kind, unpaired quotes among it, the new one gave what the rules of the help file give for 29,930 more; 911,600 rows in all. In about half of these the limit of 32,000 bytes was taken as 40, so that rows were left to `label define` for their length.
+- The new test of a column name gave the same lists as the loops of 76a8f6f for 12,000 random tables.
+- Of sixteen faults put into the new source on purpose, all were noticed.
+- The wide pair, with its label rows in a random order, passed the check of test 232 with the same counts as before.
+- The new helpers of tests 230 and 231, run on made-up frames, found right labels right and three wrong ones wrong. One of them would have run without end on a variable without notes, and was corrected.
+
+For the fourth change, in the same way:
+
+- The label step was run as written with a `st_vlmodify()` that keeps every text, none, or all but texts of one kind, such as blanks or those with a `$`. It gave the same labels, formats, notes and counts as before or, for text of any kind, as the rules of the help file, for about 690,000 random label rows; in 360,000 of them the limit of 32,000 bytes was taken as 40, so that rows were left to `label define` for their length as well.
+- The queries that the source builds for `sqlrand()` were run in SQLite on random tables, with TOP and APPLY written in SQLite's way: one to three linked tables, keys that name each row, repeat or are missing, with and without a filter. Each of about 29,000 samples had the right number of rows, all of them rows of the query without `sqlrand()`, and the same columns in the same order. 125 of the queries, run 1,500 times each, drew every row about equally often.
+- The queries of `sqlrand()`, `tests/create_fixtures.sql` and the statements that it builds as text parse without error in ScriptDom, by the syntax of SQL Server 2012, 2016 and 2022.
+- The numbers that tests 38, 234 and 235 expect are those that the same queries give in SQLite on the values of the fixtures.
+- Of 26 faults put into the new source on purpose, 25 were noticed. The last applied the filter again to rows that meet it already, which changes nothing.
+
+SQLite has no work tables with a limit on the length of a row, so no check here could show that SQL Server no longer stops on long rows; tests 232, 235 and 236 did (log of e591cfa).
+
+These checks show that the new code says the same as the old, as far as the manual describes the functions; section 4.1, items 15 and 21, are cases where it did not.
+
+### To see where the time goes for one table
+
+On a table that is slow to describe, from the root of the clone, in a new Stata window:
+
+```stata
+do dev
+profiler on
+db sqldta
+```
+
+Choose the table and wait for its description, then:
+
+```stata
+profiler off
+profiler report
+```
+
+The report lists the programs that ran, how often, and the seconds spent in each. For a site's table it is for the conversation only, and its figures are not recorded here (CLAUDE.md, hard constraint 3).
+
+### Steps
+
+| # | Step | Who | State |
+|---|---|---|---|
+| 1 | The first change, pushed to `claude/amazing-darwin-ewra6v`, which was started again from `main` after pull request #6 was merged | Claude | done |
+| 2 | Fixtures version 6, the tests and the profile | maintainer | done, 23 Dec 2026: the log at 76a8f6f and the profile (above) |
+| 3 | The two failures, and the second change, pushed to the same branch | Claude | done |
+| 4 | Fixtures version 7, the tests and the profile again | maintainer | done, 23 Dec 2026: the log at ef9d92f and the second profile (above) |
+| 5 | The two failures, and the third change, pushed to the same branch | Claude | done |
+| 6 | The tests, with the fixtures at version 7, and the profile again | maintainer | done, 23 Dec 2026: the log at 8ffa432 and the third profile (above) |
+| 7 | Whether the dialog should read the labels of the columns later, and whether `sqlrand()` should draw its sample before the join | maintainer | 23 Dec 2026: the second is to be done; the first was not asked for |
+| 8 | The failure of test 231, and the fourth change, pushed to the same branch | Claude | done |
+| 9 | Pull; run `tests/create_fixtures.sql` in SSMS, because the fixtures are now version 8; run `tests/test_sqldta.do` in a new Stata window; upload the log. In it, look at what `st_vlmodify()` and `label define` do not keep in test 233, the samples and times of tests 232 and 234 to 236, and whether the full loads of tests 235 and 236 stop | maintainer; Claude | done, 24 Dec 2026: the log at e591cfa (above) |
+| 10 | Try `sqlrand()` on a split table of your own with long rows, after `do dev` | maintainer | done, 24 Dec 2026: it seems to work on a linked data set; what a failure would look like is above |
+| 11 | Pull request into `main` | Claude | done, 24 Dec 2026, at the maintainer's request: #7 |
+| 12 | Merge it with a merge commit; release v1.4.1, with its tag on `main`; `adoupdate sqldta, update` in Stata | maintainer | to do |
