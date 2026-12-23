@@ -28,6 +28,11 @@
 --   - sqldta_test.sqldta_test_notes, and a label table of its own,
 --     sqldta_test_notelabels, with 10,000 generated variable notes, for the
 --     result and the time of applying many notes;
+--   - sqldta_test.sqldta_test_widea and sqldta_test_wideb, one generated table
+--     of 2,001 columns split in two, for the result and the time of loading a
+--     wide table with many label rows, and sqldta_test_varlbl, for variable
+--     labels of text that a command line could change; the label rows of the
+--     three are in a label table of their own, sqldta_test_morelabels;
 --   - sqldta_test.sqldta_test_otherlayout, a label table without the columns
 --     of the layout, and dbo.sqldta_test_dflt, a table in the default schema;
 --   - sqldta_test.sqldta_test_oldlabels, a label table of the predecessor's
@@ -96,6 +101,10 @@ IF OBJECT_ID(N'sqldta_test.sqldta_test_upart', N'U') IS NOT NULL DROP TABLE sqld
 IF OBJECT_ID(N'sqldta_test.sqldta_test_lbl', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_lbl;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_notes', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_notes;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_notelabels', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_notelabels;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_widea', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_widea;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_wideb', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_wideb;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_varlbl', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_varlbl;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_morelabels', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_morelabels;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_same', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_same;
 IF OBJECT_ID(N'sqldta_alt.sqldta_test_same', N'U') IS NOT NULL DROP TABLE sqldta_alt.sqldta_test_same;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_samepart', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_samepart;
@@ -135,7 +144,7 @@ END');
 -- The seed of the generated tables, and the version of the fixtures, which
 -- tests/test_sqldta.do expects
 DECLARE @seed bigint = 20261021;
-DECLARE @version int = 6;
+DECLARE @version int = 7;
 
 -- The layout of a label table (CLAUDE.md, Metadata contract): the rows of a
 -- table are those whose TableSchema and TableName are its schema and name.
@@ -681,16 +690,17 @@ INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, 
 --   100 VariableNote rows for each of n001 to n100, 'Note 1 of 100 on n001'
 --   and so on, and 100 DatasetNote rows, 'Dataset note 1 of 100' and so on,
 --   with PropertyCode 1 to 100, so that numeric order differs from text order;
---   ten VariableNote rows for na, of text that a command line could change:
+--   eleven VariableNote rows for na, of text that a command line could change:
 --   quotes, a backquote and $; compound quotes; a line break and a tab; blanks
 --   at both ends; characters outside ASCII; braces, a backslash and a percent
 --   sign; 5,000 characters; 70,005 characters, more than the 67,784 bytes that
---   Stata keeps of a note; an empty text, which is not read; and a plain one,
---   which must follow them;
+--   a note can hold; x and 40,000 times e acute, 80,001 bytes in Stata, whose
+--   67,784th byte is the first of the two bytes of a character; an empty
+--   text, which is not read; and a plain one, which must follow them;
 --   three VariableNote rows for nz, the second of which holds a binary zero;
 --   a VariableNote row for a column that does not exist, which is skipped.
 -- Expected result of loading it with labels(varnotes dtanotes): variable notes
--- 10,012, dataset notes 100, label rows skipped 1.
+-- 10,013, dataset notes 100, label rows skipped 1.
 DECLARE @notecols nvarchar(max) = N'';
 DECLARE @notei int = 1;
 WHILE @notei <= 100
@@ -730,12 +740,175 @@ INSERT INTO sqldta_test.sqldta_test_notelabels (TableSchema, TableName, ColumnNa
 (N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'6',  N'{bf:braces}, a backslash \ and a percent sign, %td'),
 (N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'7',  REPLICATE(CAST(N'0123456789' AS nvarchar(max)), 500)),
 (N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'8',  N'Cut: ' + REPLICATE(CAST(N'0123456789' AS nvarchar(max)), 7000)),
-(N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'9',  N''),
-(N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'10', N'The last note on na, with TS as a word'),
+(N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'9',  N'x' + REPLICATE(CAST(NCHAR(233) AS nvarchar(max)), 40000)),
+(N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'10', N''),
+(N'sqldta_test', N'sqldta_test_notes', N'na', N'VariableNote', N'11', N'The last note on na, with TS as a word'),
 (N'sqldta_test', N'sqldta_test_notes', N'nz', N'VariableNote', N'1',  N'Before the binary zero'),
 (N'sqldta_test', N'sqldta_test_notes', N'nz', N'VariableNote', N'2',  N'A binary zero' + NCHAR(0) + N'in the text'),
 (N'sqldta_test', N'sqldta_test_notes', N'nz', N'VariableNote', N'3',  N'After the binary zero'),
 (N'sqldta_test', N'sqldta_test_notes', N'nocolumn', N'VariableNote', N'1', N'No such column, so skipped');
+
+-- sqldta_test_widea and sqldta_test_wideb are one table split in two, for the
+-- result and the time of loading a wide table with many label rows. Each has
+-- an id and 1,000 columns, a0001 to a1000 and b0001 to b1000. The type and
+-- the value of a column go by its number k, and the value by the id of the row
+-- as well, so that the tests can check every value by the same rule:
+--   k ends in  type          value
+--   1          int           10000 * id + k
+--   2          tinyint       1 + id % 2
+--   3          varchar(10)   the name of the column, a hyphen and id
+--   4          char(3)       'c' and id
+--   5          date          k + id days after 1 Jan 2020
+--   6          datetime      60 * k + id seconds after 1 Jan 2020 00:00
+--   7          decimal(9,2)  k + id / 4
+--   8          bit           id % 2
+--   9          float         k / 8 + id
+--   00         bigint        1000000000 + k + id
+--   0          smallint      k - id, for the other numbers that end in 0
+-- sqldta_test_widea has the ids 1, 2 and 3, and sqldta_test_wideb 1, 3 and 9,
+-- so that the b columns of id 2 are missing and id 9 is not loaded. The tables
+-- are made with dynamic SQL, in which ~ stands for the letter of the table.
+-- Their label rows are in a label table of their own, sqldta_test_morelabels,
+-- for the reason given above for the notes. They are a Link row by id; the
+-- data label 'A wide table split in two' and a dataset note on each table;
+-- the variable label 'Key of both tables' of id, and 'Variable a0001' and so
+-- on of every other column; value labels 1 'one, of a0002' and 2 'two, of
+-- a0002' of every int, tinyint, bit and smallint column; the format
+-- %tdCCYY-NN-DD of every date column; and five notes, 'Note 1 on a0001' and so
+-- on, on every column but id. 13,765 rows. Expected result of loading
+-- sqldta_test_widea with labels(all): 3 observations, 2,001 variables, one
+-- linked table, value-label sets 780, variable labels 2,001, display formats
+-- 200, variable notes 10,000, dataset notes 2, label rows skipped 0.
+DECLARE @splitcols nvarchar(max) = N'';
+DECLARE @splitvals nvarchar(max) = N'';
+DECLARE @splitsql nvarchar(max);
+DECLARE @splitname nvarchar(5);
+DECLARE @splitk nvarchar(4);
+DECLARE @spliti int = 1;
+WHILE @spliti <= 1000
+BEGIN
+    SET @splitk = CAST(@spliti AS nvarchar(4));
+    SET @splitname = N'~' + RIGHT(N'000' + @splitk, 4);
+    SET @splitcols = @splitcols + N', ' + @splitname + N' ' +
+        CASE WHEN @spliti % 100 = 0 THEN N'bigint'
+             WHEN @spliti % 10 = 1 THEN N'int'
+             WHEN @spliti % 10 = 2 THEN N'tinyint'
+             WHEN @spliti % 10 = 3 THEN N'varchar(10)'
+             WHEN @spliti % 10 = 4 THEN N'char(3)'
+             WHEN @spliti % 10 = 5 THEN N'date'
+             WHEN @spliti % 10 = 6 THEN N'datetime'
+             WHEN @spliti % 10 = 7 THEN N'decimal(9,2)'
+             WHEN @spliti % 10 = 8 THEN N'bit'
+             WHEN @spliti % 10 = 9 THEN N'float'
+             ELSE N'smallint'
+        END + N' NULL';
+    SET @splitvals = @splitvals + N', ' +
+        CASE WHEN @spliti % 100 = 0 THEN N'1000000000 + ' + @splitk + N' + r.id'
+             WHEN @spliti % 10 = 1 THEN N'10000 * r.id + ' + @splitk
+             WHEN @spliti % 10 = 2 THEN N'1 + r.id % 2'
+             WHEN @spliti % 10 = 3 THEN N'''' + @splitname + N'-'' + CAST(r.id AS varchar(2))'
+             WHEN @spliti % 10 = 4 THEN N'''c'' + CAST(r.id AS varchar(2))'
+             WHEN @spliti % 10 = 5 THEN N'DATEADD(day, ' + @splitk + N' + r.id, ''20200101'')'
+             WHEN @spliti % 10 = 6 THEN N'DATEADD(second, 60 * ' + @splitk + N' + r.id, ''20200101'')'
+             WHEN @spliti % 10 = 7 THEN @splitk + N' + r.id / 4.0'
+             WHEN @spliti % 10 = 8 THEN N'r.id % 2'
+             WHEN @spliti % 10 = 9 THEN @splitk + N' / 8.0 + r.id'
+             ELSE @splitk + N' - r.id'
+        END;
+    SET @spliti = @spliti + 1;
+END;
+SET @splitsql = REPLACE(N'CREATE TABLE sqldta_test.sqldta_test_wide~ (id int NOT NULL' + @splitcols + N')', N'~', N'a');
+EXEC (@splitsql);
+SET @splitsql = REPLACE(N'CREATE TABLE sqldta_test.sqldta_test_wide~ (id int NOT NULL' + @splitcols + N')', N'~', N'b');
+EXEC (@splitsql);
+SET @splitsql = REPLACE(N'INSERT INTO sqldta_test.sqldta_test_wide~ SELECT r.id' + @splitvals + N' FROM (VALUES (1), (2), (3)) AS r(id)', N'~', N'a');
+EXEC (@splitsql);
+SET @splitsql = REPLACE(N'INSERT INTO sqldta_test.sqldta_test_wide~ SELECT r.id' + @splitvals + N' FROM (VALUES (1), (3), (9)) AS r(id)', N'~', N'b');
+EXEC (@splitsql);
+CREATE TABLE sqldta_test.sqldta_test_morelabels (
+    TableSchema  nvarchar(128) NOT NULL,
+    TableName    nvarchar(128) NOT NULL,
+    ColumnName   nvarchar(128) NULL,
+    PropertyType nvarchar(20)  NOT NULL,
+    PropertyCode nvarchar(50)  NULL,
+    PropertyText nvarchar(max) NULL
+);
+CREATE INDEX IX_sqldta_test_morelabels_Table ON sqldta_test.sqldta_test_morelabels (TableSchema, TableName, PropertyType);
+WITH n AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS k FROM sys.all_objects AS x CROSS JOIN sys.all_objects AS y),
+c AS (SELECT t.tab, t.letter + RIGHT(N'000' + CAST(n.k AS nvarchar(4)), 4) AS col, n.k
+      FROM n CROSS JOIN (VALUES (N'sqldta_test_widea', N'a'), (N'sqldta_test_wideb', N'b')) AS t(tab, letter))
+INSERT INTO sqldta_test.sqldta_test_morelabels (TableSchema, TableName, ColumnName, PropertyType, PropertyCode, PropertyText)
+SELECT N'sqldta_test', c.tab, c.col, N'VariableLabel', NULL, N'Variable ' + c.col
+FROM c
+UNION ALL
+SELECT N'sqldta_test', c.tab, c.col, N'ValueLabel', CAST(v.code AS nvarchar(50)), v.word + N', of ' + c.col
+FROM c CROSS JOIN (VALUES (1, N'one'), (2, N'two')) AS v(code, word)
+WHERE c.k % 10 IN (0, 1, 2, 8) AND c.k % 100 <> 0
+UNION ALL
+SELECT N'sqldta_test', c.tab, c.col, N'VariableFormat', NULL, N'%tdCCYY-NN-DD'
+FROM c
+WHERE c.k % 10 = 5
+UNION ALL
+SELECT N'sqldta_test', c.tab, c.col, N'VariableNote', CAST(v.code AS nvarchar(50)), N'Note ' + CAST(v.code AS nvarchar(50)) + N' on ' + c.col
+FROM c CROSS JOIN (VALUES (1), (2), (3), (4), (5)) AS v(code);
+INSERT INTO sqldta_test.sqldta_test_morelabels (TableSchema, TableName, ColumnName, PropertyType, PropertyCode, PropertyText) VALUES
+(N'sqldta_test', N'sqldta_test_widea', N'id', N'Link',          NULL, N'sqldta_test_wideb'),
+(N'sqldta_test', N'sqldta_test_widea', NULL,  N'DatasetLabel',  NULL, N'A wide table split in two'),
+(N'sqldta_test', N'sqldta_test_widea', NULL,  N'DatasetNote',   NULL, N'Note on the a columns'),
+(N'sqldta_test', N'sqldta_test_wideb', NULL,  N'DatasetNote',   NULL, N'Note on the b columns'),
+(N'sqldta_test', N'sqldta_test_widea', N'id', N'VariableLabel', NULL, N'Key of both tables');
+
+-- sqldta_test_varlbl has an id and the int columns x01 to x24, with one row,
+-- for variable labels of text that a command line could change, or that is
+-- longer than the 80 characters that a variable label holds. The tests
+-- compare each label with the one that Stata's command label variable gives.
+-- Its 28 label rows, in sqldta_test_morelabels, are one for each column, but
+-- two for x18 to x20, of which the second must win, and one for a column that
+-- does not exist, which is skipped. The texts are:
+--   x01 plain; x02 to x04 of 80, 81 and 200 characters; x05 to x07 of 100
+--   characters of two, three and four bytes each in UTF-8; x08 with a blank as
+--   its 80th character; x09 with blanks at both ends; x10 with double and
+--   single quotes; x11 with a backquote and $; x12 with a lone "', which ends
+--   the compound quotes of a command; x13 in compound quotes; x14 with a line
+--   break; x15 with a tab; x16 with // and /*; x17 in double quotes; x18 plain
+--   twice; x19 with a backquote, then plain; x20 plain, then with a backquote;
+--   x21 with a percent sign, braces and a backslash at the end; x22 with a
+--   binary zero; x23 of 40,000 characters; x24 a single blank.
+CREATE TABLE sqldta_test.sqldta_test_varlbl (id int NOT NULL,
+    x01 int NULL, x02 int NULL, x03 int NULL, x04 int NULL, x05 int NULL, x06 int NULL,
+    x07 int NULL, x08 int NULL, x09 int NULL, x10 int NULL, x11 int NULL, x12 int NULL,
+    x13 int NULL, x14 int NULL, x15 int NULL, x16 int NULL, x17 int NULL, x18 int NULL,
+    x19 int NULL, x20 int NULL, x21 int NULL, x22 int NULL, x23 int NULL, x24 int NULL);
+INSERT INTO sqldta_test.sqldta_test_varlbl (id, x01, x24) VALUES (1, 1, 24);
+INSERT INTO sqldta_test.sqldta_test_morelabels (TableSchema, TableName, ColumnName, PropertyType, PropertyCode, PropertyText) VALUES
+(N'sqldta_test', N'sqldta_test_varlbl', N'x01', N'VariableLabel', NULL, N'A plain label'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x02', N'VariableLabel', NULL, REPLICATE(N'0123456789', 8)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x03', N'VariableLabel', NULL, REPLICATE(N'0123456789', 8) + N'X'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x04', N'VariableLabel', NULL, REPLICATE(N'Twenty characters ok', 10)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x05', N'VariableLabel', NULL, REPLICATE(NCHAR(233), 100)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x06', N'VariableLabel', NULL, REPLICATE(NCHAR(20013), 100)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x07', N'VariableLabel', NULL, REPLICATE(NCHAR(55357) + NCHAR(56832), 100)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x08', N'VariableLabel', NULL, REPLICATE(N'0123456789', 7) + N'012345678 after the blank'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x09', N'VariableLabel', NULL, N'  two blanks at each end  '),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x10', N'VariableLabel', NULL, N'He said "it''s" twice'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x11', N'VariableLabel', NULL, N'A `name'', a lone ` and $HOME'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x12', N'VariableLabel', NULL, N'A lone "'' in the text'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x13', N'VariableLabel', NULL, N'`"In compound quotes"'''),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x14', N'VariableLabel', NULL, N'A line' + NCHAR(13) + NCHAR(10) + N'break'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x15', N'VariableLabel', NULL, N'A' + NCHAR(9) + N'tab'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x16', N'VariableLabel', NULL, N'http://example.org/a//b /* no comment */ // nor this'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x17', N'VariableLabel', NULL, N'"In double quotes"'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x18', N'VariableLabel', N'1', N'The first of two'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x18', N'VariableLabel', N'2', N'The second of two'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x19', N'VariableLabel', N'1', N'The first, with a `'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x19', N'VariableLabel', N'2', N'The second, plain'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x20', N'VariableLabel', N'1', N'The first, plain'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x20', N'VariableLabel', N'2', N'The second, with a `'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x21', N'VariableLabel', NULL, N'50% of {bf:C:\Temp\'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x22', N'VariableLabel', NULL, N'Before' + NCHAR(0) + N'after a binary zero'),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x23', N'VariableLabel', NULL, REPLICATE(CAST(N'0123456789' AS nvarchar(max)), 4000)),
+(N'sqldta_test', N'sqldta_test_varlbl', N'x24', N'VariableLabel', NULL, N' '),
+(N'sqldta_test', N'sqldta_test_varlbl', N'nocolumn', N'VariableLabel', NULL, N'No such column, so skipped');
 
 -- Tables of the same name in two schemas (archive HANDOVER.md, section 4.14).
 -- sqldta_test.sqldta_test_same and sqldta_alt.sqldta_test_same each have
@@ -1065,7 +1238,8 @@ INSERT INTO sqldta_test.sqldta_test_version (FixtureVersion, GeneratorSeed) VALU
 -- The number of rows of each fixture table. Expected: sqldta_test_labels
 -- 1,192, sqldta_test_known 1,000, sqldta_test_adm 20,000, sqldta_test_main 8,
 -- sqldta_test_types 6, sqldta_test_dt 12, sqldta_test_wide 2,
--- sqldta_test_notelabels 10,114, ref.DataProperties 1,192,
+-- sqldta_test_widea 3, sqldta_test_wideb 3, sqldta_test_notelabels 10,115,
+-- sqldta_test_morelabels 13,793, ref.DataProperties 1,192,
 -- sqldta_test_oldlabels 123.
 SELECT N'sqldta_test_labels' AS fixture, COUNT(*) AS n_rows FROM sqldta_test.sqldta_test_labels
 UNION ALL SELECT N'sqldta_test_known', COUNT(*) FROM sqldta_test.sqldta_test_known
@@ -1074,7 +1248,10 @@ UNION ALL SELECT N'sqldta_test_main', COUNT(*) FROM sqldta_test.sqldta_test_main
 UNION ALL SELECT N'sqldta_test_types', COUNT(*) FROM sqldta_test.sqldta_test_types
 UNION ALL SELECT N'sqldta_test_dt', COUNT(*) FROM sqldta_test.sqldta_test_dt
 UNION ALL SELECT N'sqldta_test_wide', COUNT(*) FROM sqldta_test.sqldta_test_wide
+UNION ALL SELECT N'sqldta_test_widea', COUNT(*) FROM sqldta_test.sqldta_test_widea
+UNION ALL SELECT N'sqldta_test_wideb', COUNT(*) FROM sqldta_test.sqldta_test_wideb
 UNION ALL SELECT N'sqldta_test_notelabels', COUNT(*) FROM sqldta_test.sqldta_test_notelabels
+UNION ALL SELECT N'sqldta_test_morelabels', COUNT(*) FROM sqldta_test.sqldta_test_morelabels
 UNION ALL SELECT N'ref.DataProperties', COUNT(*) FROM ref.DataProperties
 UNION ALL SELECT N'sqldta_test_oldlabels', COUNT(*) FROM sqldta_test.sqldta_test_oldlabels;
 GO

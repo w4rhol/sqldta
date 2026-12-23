@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 1.4.0 23dec2026}{...}
+{* *! version 1.4.1 23dec2026}{...}
 {vieweralsosee "[D] odbc" "help odbc"}{...}
 {vieweralsosee "[D] frames" "help frames"}{...}
 {vieweralsosee "[D] label" "help label"}{...}
@@ -674,8 +674,8 @@ The PropertyCode must be a whole number, which may be negative, and
 PropertyText is the label of that code. The rows of one variable form a value-label set named
 after the variable, which is attached to it with {cmd:label values}. A set that
 cannot be attached is dropped, and its rows count as skipped.{p_end}
-{p 8 11 2}o{space 2}{bf:VariableLabel} ({cmd:variables}): PropertyText is the variable label. Stata allows at
-most 80 characters.{p_end}
+{p 8 11 2}o{space 2}{bf:VariableLabel} ({cmd:variables}): PropertyText is the variable label. The first 80
+characters are used.{p_end}
 {p 8 11 2}o{space 2}{bf:VariableFormat} ({cmd:formats}): PropertyText is a display format, such as
 {cmd:%9.2fc} or {cmd:%tdDD/NN/CCYY}. It must be one valid format that suits the
 type of the variable; otherwise the row is skipped.{p_end}
@@ -687,7 +687,8 @@ number, and otherwise in text order. Notes without a PropertyCode follow, in
 the order in which
 SQL Server returns them, which is not guaranteed. The notes of each table of a
 split table are ordered on their own. Unlike the {cmd:notes}
-command, {cmd:sqldta} does not replace {cmd:TS} with a time stamp.{p_end}
+command, {cmd:sqldta} does not replace {cmd:TS} with a time stamp. A note holds
+at most 67,784 bytes, and a longer text is cut to that.{p_end}
 {p 8 11 2}o{space 2}{bf:DatasetLabel} ({cmd:datalabel}): PropertyText is the data label, in place of
 {it:database}{cmd:.}{it:schema}{cmd:.}{it:table}. The first 80 characters are
 used.{p_end}

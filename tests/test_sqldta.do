@@ -106,7 +106,7 @@ global TEST_LABELTABLE  "DataProperties"
 global TEST_FIXTABLE    "sqldta_test_labels"
 * The version of the fixtures that this file expects, which
 * tests/create_fixtures.sql writes in sqldta_test_version
-global TEST_FIXVERSION  6
+global TEST_FIXVERSION  7
 
 display as text "test database: $TEST_FIXDATABASE"
 * The driver of each log: the template names it, and the DSN's driver is the
@@ -556,6 +556,31 @@ program define t_noteloop, rclass
 	return scalar n_skipped = `ns'
 end
 
+program define t_labelloop, rclass
+	* Applies the VariableLabel rows of frame from, in their order, to frame
+	* to, with the command label variable, one row at a time, as sqldta did
+	* before 1.4.1, for comparison with the labels that sqldta sets (test
+	* 231). Returns r(n_varlabels) and r(n_skipped), which counts the rows
+	* whose ColumnName names no variable and those that the command refuses.
+	args from to
+	frame `to': unab vars : _all
+	frame `from': mata: t_noterows(st_local("vars"))
+	local nl 0
+	local ns 0
+	forvalues j = 1/`t_k' {
+		local v `t_v`j''
+		if "`v'" == "" {
+			local ++ns
+			continue
+		}
+		capture frame `to': label variable `v' `"`macval(t_x`j')'"'
+		if _rc local ++ns
+		else local ++nl
+	}
+	return scalar n_varlabels = `nl'
+	return scalar n_skipped = `ns'
+end
+
 mata:
 // Writes the lines L to the settings file fn, with CRLF line ends if crlf is
 // not 0 and a UTF-8 byte-order mark first if bom is not 0, as Notepad on
@@ -756,9 +781,9 @@ void t_firstdiff(string colvector A, string colvector B)
 }
 
 // Sets the locals t_v1, t_x1, t_v2, t_x2 and so on to the variable and the text
-// of each note row of the current frame, and t_k to their number, for
-// t_noteloop: _dta for a DatasetNote row, and "" if vars has no variable of the
-// name, which is matched without regard to case
+// of each row of the current frame, and t_k to their number, for t_noteloop
+// and t_labelloop: _dta for a DatasetNote row, and "" if vars has no variable
+// of the name, which is matched without regard to case
 void t_noterows(string scalar vars)
 {
 	string colvector ty, vn, x
@@ -781,6 +806,103 @@ void t_noterows(string scalar vars)
 		st_local("t_x" + strofreal(i), x[i])
 	}
 	st_local("t_k", strofreal(rows(ty)))
+}
+
+// Shows the length of the variable label of each variable of the current
+// frame, in characters and bytes (test 231)
+void t_lablens()
+{
+	string scalar s, x
+	real scalar j
+
+	s = ""
+	for (j = 1; j <= st_nvar(); j++) {
+		x = st_varlabel(j)
+		s = s + " " + st_varname(j) + " " + strofreal(ustrlen(x)) + "/" + strofreal(strlen(x))
+	}
+	printf("{txt} %s\n", s)
+}
+
+// The number of variables of the current frame, which is in order of id, that
+// differ from the rules by which tests/create_fixtures.sql makes the columns
+// of sqldta_test_widea and sqldta_test_wideb and their label rows; shows the
+// first five (test 232). The values and the variable labels are checked, and,
+// if full is 1, for a load of every column with every label type, also the
+// order of the variables and their value labels, display formats and notes.
+real scalar t_widecheck(real scalar full)
+{
+	real colvector id, x, vals, o
+	string colvector y, txt
+	string scalar v, lv, want, fmt, bad
+	real scalar i, j, k, d, big, n
+
+	n = 0
+	id = st_data(., "id")
+	for (j = 1; j <= st_nvar(); j++) {
+		v = st_varname(j)
+		bad = ""
+		if (full) {
+			want = (j == 1 ? "id" : (j <= 1001 ? "a" : "b") + strofreal(mod(j - 2, 1000) + 1, "%04.0f"))
+			if (v != want) bad = "its place"
+		}
+		lv = strlower(v)
+		if (lv != "id") {
+			// d is the last digit of the column's number k, by which its type goes
+			k = strtoreal(substr(lv, 2, 4))
+			d = mod(k, 10)
+			big = (mod(k, 100) == 0)
+			if (d == 3 | d == 4) {
+				y = (d == 3 ? lv + "-" : "c") :+ strofreal(id)
+				for (i = 1; i <= rows(id); i++) {
+					if (substr(lv, 1, 1) == "b" & id[i] == 2) y[i] = ""
+				}
+				if (!st_isstrvar(j)) bad = "its type"
+				else if (st_sdata(., j) != y) bad = "its values"
+			}
+			else {
+				if (big) x = 1000000000 + k :+ id
+				else if (d == 1) x = 10000 * id :+ k
+				else if (d == 2) x = 1 :+ mod(id, 2)
+				else if (d == 5) x = mdy(1, 1, 2020) + k :+ id
+				else if (d == 6) x = 1000 * (86400 * mdy(1, 1, 2020) + 60 * k :+ id)
+				else if (d == 7) x = k :+ id / 4
+				else if (d == 8) x = mod(id, 2)
+				else if (d == 9) x = k / 8 :+ id
+				else x = k :- id
+				for (i = 1; i <= rows(id); i++) {
+					if (substr(lv, 1, 1) == "b" & id[i] == 2) x[i] = .
+				}
+				if (st_isstrvar(j)) bad = "its type"
+				else if (st_data(., j) != x) bad = "its values"
+			}
+			if (st_varlabel(j) != "Variable " + lv) bad = "its variable label"
+		}
+		if (full & lv != "id") {
+			if (anyof((0, 1, 2, 8), d) & !big) {
+				if (st_varvaluelabel(j) != v) bad = "its value label"
+				else {
+					st_vlload(v, vals, txt)
+					o = order(vals, 1)
+					if (vals[o] != (1 \ 2) | txt[o] != ("one, of " + lv \ "two, of " + lv)) bad = "the texts of its value label"
+				}
+			}
+			else if (st_varvaluelabel(j) != "") bad = "its value label"
+			fmt = ""
+			if (d == 5) fmt = "%tdCCYY-NN-DD"
+			else if (d == 6) fmt = "%tc"
+			else if (d == 7) fmt = "%11.2f"
+			else if (big) fmt = "%12.0g"
+			if (fmt != "" & st_varformat(j) != fmt) bad = "its display format"
+			want = ""
+			for (i = 1; i <= 5; i++) want = want + " note" + strofreal(i) + "=Note " + strofreal(i) + " on " + lv
+			if (t_notedump(v, 0) != want) bad = "its notes"
+		}
+		if (bad != "") {
+			n++
+			if (n <= 5) printf("{txt}  %s is not as the fixtures make it: %s\n", v, bad)
+		}
+	}
+	return(n)
 }
 
 // The labels of the current frame as one string: the dataset notes, then for
@@ -2942,18 +3064,19 @@ t_result dlg_column_store `=_rc'
 *      dialog shows the labels of each column, against sqldta if 0 with
 *      labels(dtanotes datalabel), which the description ran before: the
 *      table with 1,000 ValueLabel rows, the wide table, the types table, the
-*      known table and the table with 10,000 variable notes, whose label
-*      rows are in a label table of their own. Then where the time goes, for
-*      the wide table and the one with many notes: the time of the data query
-*      alone, which makes the variables and reads no rows, and the time
-*      spent in each program, from Stata's profiler, which does not count the
-*      time of the programs that a program calls. Shown in the log; only
-*      success is checked.
+*      known table, the table with 10,000 variable notes and the wide table
+*      split in two, with label tables of their own for the last two. Then
+*      where the time goes, for the wide table, the one with many notes and
+*      the one split in two: the time of the data query alone, which makes the
+*      variables and reads no rows, and the time spent in each program, from
+*      Stata's profiler, which does not count the time of the programs that a
+*      program calls. Shown in the log; only success is checked.
 t_reset
 capture noisily {
-	foreach d in lbl wide types known notes {
+	foreach d in lbl wide types known notes widea {
 		local lt `fix'
 		if "`d'" == "notes" local lt labeltable(`fs'.sqldta_test_notelabels)
+		if "`d'" == "widea" local lt labeltable(`fs'.sqldta_test_morelabels)
 		timer clear 92
 		timer clear 93
 		timer on 92
@@ -2967,9 +3090,10 @@ capture noisily {
 		quietly timer list
 		display as text "  sqldta_test_`d' (`k' columns): seconds before " %6.2f r(t92) ", description now " %6.2f r(t93)
 	}
-	foreach d in wide notes {
+	foreach d in wide notes widea {
 		local lt `fix'
 		if "`d'" == "notes" local lt labeltable(`fs'.sqldta_test_notelabels)
+		if "`d'" == "widea" local lt labeltable(`fs'.sqldta_test_morelabels)
 		quietly sqldta if 0, `fdb' dataset(`fs'.sqldta_test_`d') `lt' frame(t196) clear unicode(*)
 		mata: st_local("q", st_global("r(sql)"))
 		capture frame drop t196q
@@ -2981,13 +3105,14 @@ capture noisily {
 		assert r(rc) == 0
 		quietly timer list
 		display as text _n "  the data query of sqldta_test_`d' alone: " %6.2f r(t94) " seconds; the description:"
-		profiler clear
+		* capture, because profiler clear stops with an error while nothing has
+		* been profiled in the session (test log of 76a8f6f)
+		capture profiler clear
 		profiler on
 		sqldta_dlg query describe, `fdb' dataset(`fs'.sqldta_test_`d') `lt'
 		local rc = r(rc)
 		profiler off
 		profiler report
-		profiler clear
 		assert `rc' == 0
 	}
 }
@@ -3954,9 +4079,11 @@ t_result link_first_table `=_rc'
 *      sqldta_test_notes): every note is the same, in the same order, and the
 *      counts are the same, as when the rows are applied one at a time with
 *      the commands that sqldta used before 1.4.1. The notes follow the number
-*      in PropertyCode; an empty text is not read, a text longer than a note
-*      holds does not stop the next one, and neither does one that holds a
-*      binary zero. The times are shown.
+*      in PropertyCode, and an empty text is not read. A text longer than a
+*      note can hold, 67,784 bytes, is cut to that, and one byte shorter if
+*      the cut would fall inside a character; before 1.4.1 nothing of it was
+*      kept (test log of 76a8f6f). A text that holds a binary zero does not
+*      stop the next one. The times are shown.
 t_reset
 capture noisily {
 	local fnotes `fdb' dataset(`fs'.sqldta_test_notes) labeltable(`fs'.sqldta_test_notelabels)
@@ -3975,10 +4102,14 @@ capture noisily {
 	* DatasetNote sorts before VariableNote
 	sqldta, `fdb' dataset(`fs'.sqldta_test_notelabels) frame(t230r) `nolab'
 	frame t230r {
-		assert _N == 10114
+		assert _N == 10115
 		quietly drop if PropertyText == ""
 		generate double code = real(PropertyCode)
 		sort PropertyType ColumnName code
+		* The two texts that are too long, cut by hand to what a note can hold:
+		* the second is x and characters of two bytes, of which 33,891 fit
+		quietly replace PropertyText = usubstr(PropertyText, 1, 67784) if ColumnName == "na" & code == 8
+		quietly replace PropertyText = usubstr(PropertyText, 1, 33892) if ColumnName == "na" & code == 9
 	}
 	timer on 96
 	t_noteloop t230r t230n
@@ -3987,7 +4118,7 @@ capture noisily {
 	quietly timer list
 	display as text "  variable notes, dataset notes and rows skipped: `got'; one row at a time: `want'"
 	display as text "  seconds: labels(none) " %6.2f r(t94) ", with the notes " %6.2f r(t95) "; the notes alone, one row at a time " %6.2f r(t96)
-	assert "`got'" == "applied 10012 100 1"
+	assert "`got'" == "applied 10013 100 1"
 	assert "`want'" == "`got'"
 	frame t230a: mata: t_NA = t_allnotes()
 	frame t230n: mata: t_NB = t_allnotes()
@@ -4006,8 +4137,8 @@ capture noisily {
 			assert "`: char `v'[note10]'" == "Note 10 of 100 on `v'"
 			assert "`: char `v'[note100]'" == "Note 100 of 100 on `v'"
 		}
-		assert `"`na[note0]'"' == "9"
-		assert `"`na[note9]'"' == "The last note on na, with TS as a word"
+		assert `"`na[note0]'"' == "10"
+		assert `"`na[note10]'"' == "The last note on na, with TS as a word"
 		mata: st_numscalar("t_ok", st_global("na[note1]") == "He said " + char(34) + "it" + char(39) + "s" + char(34) + " " + char(96) + "x" + char(39) + " and " + char(36) + "y, " + char(36) + "{HOME} and " + char(96) + "name" + char(39))
 		assert scalar(t_ok) == 1
 		mata: st_numscalar("t_ok", st_global("na[note7]") == 500 * "0123456789")
@@ -4015,7 +4146,11 @@ capture noisily {
 		mata: st_numscalar("t_len", strlen(st_global("na[note8]")))
 		mata: st_numscalar("t_ok", substr(st_global("na[note8]"), 1, 15) == "Cut: 0123456789")
 		display as text "  bytes kept of a text of 70,005: " %12.0fc scalar(t_len)
-		assert scalar(t_ok) == 1
+		assert scalar(t_ok) == 1 & scalar(t_len) == 67784
+		mata: st_numscalar("t_len", strlen(st_global("na[note9]")))
+		mata: st_numscalar("t_ok", ustrlen(st_global("na[note9]")) == 33892 & ustrinvalidcnt(st_global("na[note9]")) == 0)
+		display as text "  bytes kept of a text of 80,001 in characters of two bytes: " %12.0fc scalar(t_len)
+		assert scalar(t_ok) == 1 & scalar(t_len) == 67783
 		local n : char nz[note0]
 		local first : char nz[note1]
 		local last : char nz[note`n']
@@ -4025,16 +4160,116 @@ capture noisily {
 }
 t_result notes_many `=_rc'
 
-* 231. After clear mata, sqldta either still works or asks for discard; after
+* 231. Variable labels of text that a command line could change, or that is
+*      longer than the 80 characters of a label (fixture sqldta_test_varlbl):
+*      each label is the same, and the counts are the same, as when the rows
+*      are applied one at a time with the command label variable, as sqldta
+*      did before 1.4.1, whichever rows sqldta sets in Mata. The second of two
+*      rows for one variable wins. The length of each label is shown, in
+*      characters and bytes.
+t_reset
+capture noisily {
+	local fvl `fdb' dataset(`fs'.sqldta_test_varlbl) labeltable(`fs'.sqldta_test_morelabels)
+	sqldta, `fvl' frame(t231a) labels(variables)
+	local got `r(labelstatus)' `=r(n_varlabels)' `=r(n_skipped)'
+	sqldta, `fvl' frame(t231b) `nolab'
+	sqldta, `fdb' dataset(`fs'.sqldta_test_morelabels) frame(t231r) `nolab' ///
+		sqlwhere(TableName = N'sqldta_test_varlbl')
+	frame t231r {
+		assert _N == 28
+		generate double code = real(PropertyCode)
+		sort ColumnName code
+	}
+	t_labelloop t231r t231b
+	local want applied `=r(n_varlabels)' `=r(n_skipped)'
+	display as text "  variable labels and rows skipped: `got'; one row at a time: `want'"
+	frame t231a: mata: t_lablens()
+	frame t231b: mata: t_lablens()
+	assert "`got'" == "`want'"
+	t_samelabels t231a t231b
+	frame t231a {
+		assert "`: variable label x01'" == "A plain label"
+		mata: st_numscalar("t_ok", st_varlabel("x02") == 8 * "0123456789" & st_varlabel("x03") == 8 * "0123456789" & st_varlabel("x04") == 4 * "Twenty characters ok")
+		assert scalar(t_ok) == 1
+		assert "`: variable label x18'" == "The second of two"
+		assert "`: variable label x19'" == "The second, plain"
+		mata: st_numscalar("t_ok", st_varlabel("x20") == "The second, with a " + char(96))
+		assert scalar(t_ok) == 1
+		mata: st_numscalar("t_ok", st_varlabel("x10") == "He said " + char(34) + "it" + char(39) + "s" + char(34) + " twice")
+		assert scalar(t_ok) == 1
+	}
+}
+t_result labels_text `=_rc'
+
+* 232. A table of 2,001 columns split in two, with 13,765 label rows (fixture
+*      sqldta_test_widea, linked to sqldta_test_wideb), whose values and labels
+*      go by rules, so that every one is checked: each column has its own
+*      values, type, labels, display format and notes, in the order of the
+*      tables, and the counts are right. sqlselect() with names in another
+*      case, wildcards, a name given twice, and a list that goes on over two
+*      lines and holds a tab, gives those columns in the order asked for. The
+*      times are shown, and what SQL Server says to a random sample, which
+*      sorts rows longer than the 8,060 bytes of a page.
+t_reset
+capture noisily {
+	local fwide `fdb' dataset(`fs'.sqldta_test_widea) labeltable(`fs'.sqldta_test_morelabels)
+	timer clear 94
+	timer clear 95
+	timer on 94
+	sqldta, `fwide' frame(t232n) `nolab'
+	timer off 94
+	assert r(N) == 3 & r(k) == 2001
+	timer on 95
+	sqldta, `fwide' frame(t232a) `alllab'
+	timer off 95
+	local got `r(labelstatus)' `=r(n_vallabels)' `=r(n_varlabels)' `=r(n_formats)' `=r(n_varnotes)' `=r(n_dtanotes)' `=r(n_skipped)'
+	local conv `r(converted)'
+	assert r(N) == 3 & r(k) == 2001
+	assert "`r(links)'" == "`fs'.sqldta_test_wideb" & "`r(linkkeys)'" == "id"
+	quietly timer list
+	display as text "  seconds: labels(none) " %6.2f r(t94) ", every label type " %6.2f r(t95)
+	display as text "  `got'; `: word count `conv'' columns in r(converted)"
+	assert "`got'" == "applied 780 2001 200 10000 2 0"
+	assert `: word count `conv'' == 220
+	assert "`: word 1 of `conv'' `: word 10 of `conv'' `: word 11 of `conv'' `: word 220 of `conv''" == "a0006 a0096 a0100 b1000"
+	frame t232a {
+		sort id
+		mata: st_numscalar("t_bad", t_widecheck(1))
+		display as text "  variables that are not as the fixtures make them: " scalar(t_bad)
+		assert scalar(t_bad) == 0
+		assert "`: variable label id'" == "Key of both tables"
+		assert "`: data label'" == "A wide table split in two"
+		assert "`_dta[note0]' `_dta[note1]' `_dta[note2]'" == "2 Note on the a columns Note on the b columns"
+	}
+
+	* The list below holds a tab before b099* and at the start of its second line
+	sqldta, `fwide' frame(t232s) labels(variables) sqlselect(id B1000 ///
+		a000?	b099*, A0001)
+	frame t232s {
+		sort id
+		unab vl : _all
+		display as text "  sqlselect(): `vl'"
+		assert "`vl'" == "id B1000 a0001 a0002 a0003 a0004 a0005 a0006 a0007 a0008 a0009 b0990 b0991 b0992 b0993 b0994 b0995 b0996 b0997 b0998 b0999"
+		mata: st_numscalar("t_bad", t_widecheck(0))
+		assert scalar(t_bad) == 0
+	}
+
+	display as text "(what follows is shown only; a failure here does not fail the test)"
+	capture noisily sqldta, `fwide' frame(t232r) `nolab' sqlrand(2)
+	display as text "  sqlrand(2) on the joined table: r(" _rc ")"
+}
+t_result wide_split `=_rc'
+
+* 233. After clear mata, sqldta either still works or asks for discard; after
 *      discard it works. This test clears the Mata functions of this file, so
 *      it must stay last.
 t_reset
 capture noisily {
 	clear mata
-	capture noisily sqldta if num == 1, `fmain' frame(t231a)
+	capture noisily sqldta if num == 1, `fmain' frame(t233a)
 	display as text "after clear mata: r(" _rc ")"
 	discard
-	sqldta if num == 1, `fmain' frame(t231b)
+	sqldta if num == 1, `fmain' frame(t233b)
 	assert r(N) == 1
 }
 t_result if_clear_mata `=_rc'

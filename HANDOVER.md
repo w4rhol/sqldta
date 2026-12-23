@@ -16,7 +16,7 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
 - sqldta 1.3.2, released with 1.4.0: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
 - sqldta 1.4.0: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. Merged with 1.3.2 in pull request #6; the tag v1.4.0 is on c20e901 (section 14).
-- sqldta 1.4.1, on the branch `claude/amazing-darwin-ewra6v`: notes set in one pass, for the wait before a load started from the dialog; fixtures version 6. Untested, with no log yet, and not in a pull request (section 15).
+- sqldta 1.4.1, on the branch `claude/amazing-darwin-ewra6v`: notes and variable labels set in one pass, and the lists of columns made in Mata, for the wait before a load started from the dialog; fixtures version 7. A log at 76a8f6f, when only the notes had moved to Mata, showed 227 passed and 2 failed, a fault of a test and a note that was lost; the code written since is untested, with no log yet, and not in a pull request (section 15).
 
 ## 2. The archive
 
@@ -45,7 +45,7 @@ The maintainer runs Stata and SQL Server Management Studio (SSMS). Claude writes
 
 1. Claude commits and pushes to the session branch, says exactly what changed, and says what to run.
 2. The maintainer brings the clone up to date with RStudio's Git pane on a machine that has git: choose the session branch in the branch list, then click Pull. If the Git pane is missing, see below.
-3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm`, 10,114 in `sqldta_test_notelabels` and 123 in `sqldta_test_oldlabels` (fixtures version 6).
+3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm`, 10,115 in `sqldta_test_notelabels`, 13,793 in `sqldta_test_morelabels` and 123 in `sqldta_test_oldlabels` (fixtures version 7).
 4. On the machine with Stata, which has no git, from the root of the clone, in a new Stata window: `do tests/test_sqldta.do`. The installed release is not touched (CLAUDE.md, Working method; docs/development.md). For interactive work, `do dev` switches a session to the clone's `src/`, and `do dev release` switches it back.
 5. The maintainer uploads `tests/test_sqldta.log`. Claude checks that its `branch:` and `commit:` lines, near the top, match the pushed head, then reads the result, fixes what failed, says exactly what changed, and waits for the next log.
 
@@ -116,6 +116,10 @@ Each item gives its evidence. "Log" means a test log run by the maintainer; a co
 12. `dir "folder/s"` lists the entry of the folder `s` itself, and not the files in it; `dir "folder/s/*"` lists them.
 13. `net install` with an `F` line puts the file in the letter subfolder of its first letter, and a name that begins with an underscore goes to `_`; `findfile` searches the letter subfolders of each folder on the ado-path; `ado update` leaves a renamed copy of an installed file alone and puts the original back; `ado uninstall` removes the package's files, says nothing about one that is missing, and leaves a renamed copy (local runs at archive 37e355f).
 14. Release history, checked on 21 Oct 2026 from the help files whatsnew16, whatsnew16to17, whatsnew17to18 and whatsnew18to19 at www.stata.com: nothing that `src/` uses (237 function names, 210 command words, the frame commands, `odbc load` and its options, and the dialog's controls and options) is listed as new in Stata 17, 18 or 19 or in any update to Stata 16; the newest are the frame commands and `st_framecurrent()`, of Stata 16.0. Stata 17 lists no change to frames; Stata 18 added alias variables and sets of frames saved in one file, and Stata 19 `frames modify`; sqldta uses none. Updates to Stata 16 fixed faults that touch sqldta: on 02 Jul 2019, `odbc load` failing with r(682) when the ODBC driver was set to Unicode; on 30 Sep 2019, temporary frames staying in memory, and variables lost when an ado-file ended in another frame; on 01 Sep 2020, variables lost when a current frame with a temporary name was dropped as a program ended; on 17 Sep 2020, `odbc load` storing NaN. Hence the floor of an updated Stata 16 (CLAUDE.md, hard constraint 2). Release notes do not list every change in behaviour, and no test has run on Stata 16 or 17.
+15. Mata's `st_global()`, given a text longer than a characteristic holds, 67,784 bytes, stores nothing, shows "characteristic contents too long" and does not stop (log of 76a8f6f), although its manual entry says that it truncates the text. sqldta cuts such a text itself.
+16. `profiler clear` stops with r(4012), "__profile: name not found", while nothing has been profiled in the session (log of 76a8f6f). `profiler on`, `profiler off` and `profiler report` do not need it first.
+17. `label values` widens a variable's display format to the longest label, unless `nofix` is given (its manual entry); the manual says nothing of the kind about Mata's `st_varvaluelabel()`, so sqldta uses the command. Mata's `tokens()` splits at blanks alone, not at tabs, so a list that a do-file continues on a second line, indented with tabs, has its tabs made blanks first.
+18. A loop in Stata's own language over the columns of a table, which adds a word to a macro, or looks for one in it, for each column, is slow for a wide table: describing the table of 1,001 columns took 2.15 s, of which the data query took 0.11 (log of 76a8f6f). sqldta has no such loop over all the columns since 1.4.1 (section 15).
 
 ### 4.2 odbc load and the drivers
 
@@ -250,13 +254,13 @@ The fixtures of the earlier design were dropped from the databases that held the
 - Since 23 Oct 2026 the maintainer's Stata cannot find ODBC Driver 18, does not connect through Driver 17 either, and connects through Driver 13 (section 9). When Driver 18 is available again, run the tests through it, so that 1.1.0 has a log through Driver 18 as well.
 - Whether to add a Char type for other characteristics, with the name in PropertyCode and the value in PropertyText.
 - Whether `_sqldta_odbc` should also put `clear` and the connection before `exec()`; sqldta's own clearing of the target frame already avoids the error (test 168), so this is not needed for correctness.
-- How to shorten the wait for a description in the dialog, before a load of a table with many label rows or many columns. Version 1.4.1 sets the notes in one pass; section 15 has what is known about the time, what else could be done, and how to see where the time goes for one table.
-- Whether `sqlrand()` works on a split table of very many columns. `ORDER BY NEWID()` sorts the joined rows, which can be longer than 8,060 bytes although each table's are not (section 4.3). Not tried. If it stops with error 8618, the sample could be drawn from the main table's rows before the join.
+- Whether the wait for a description in the dialog, before a load of a table with many label rows or many columns, is short enough with version 1.4.1. If not, the dialog could read the labels of the columns only when they are first needed (section 15), which changes a decision of 20 Oct 2026 and is the maintainer's to make.
+- Whether `sqlrand()` works on a split table of very many columns. `ORDER BY NEWID()` sorts the joined rows, which can be longer than 8,060 bytes although each table's are not (section 4.3). Not tried; test 232 tries it on the generated table split in two, and shows the return code without counting it. If it stops with error 8618, the sample could be drawn from the main table's rows before the join.
 - An optional GitHub Actions check on pull requests that fails when a commit's author or committer address is not one of the allowed noreply addresses, or when a file contains a term from a list kept as a repository secret, printing only file names and line numbers.
 
 ## 7. Tests
 
-`tests/test_sqldta.do` has 229 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
+`tests/test_sqldta.do` has 231 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
 
 | Tests | Cover |
 |---|---|
@@ -282,10 +286,12 @@ The fixtures of the earlier design were dropped from the databases that held the
 | 227 | the helper's actions with no dialog open end without an error |
 | 228 | a table split across five: the linked tables joined in the order of PropertyCode as a number, one without a number last, one given twice joined once; the order of the variables; a column that three of the tables have |
 | 229 | the same tables: which table's data label, variable label, value labels and description apply, the order of the notes, and the dialog's text; a view that has only Link rows |
-| 230 | the notes of `sqldta_test_notes`, 10,000 generated variable notes and some of awkward text, each compared with what the commands of sqldta 1.4.0 give; the time of each way (shown, not checked) |
-| 231 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
+| 230 | the notes of `sqldta_test_notes`, 10,000 generated variable notes and some of awkward text, each compared with what the commands of sqldta 1.4.0 give; two notes longer than a characteristic holds, one of them cut inside a character; the time of each way (shown, not checked) |
+| 231 | the variable labels of `sqldta_test_varlbl`, of awkward or long text, each compared with what `label variable` gives |
+| 232 | `sqldta_test_widea`, a generated table of 2,001 columns split in two, with 13,765 label rows: the values, order, types, labels, formats and notes of every column, by the rules of the fixtures; `sqlselect()` on it over two lines with tabs and wildcards; the time with and without labels, and `sqlrand()` on it (shown, not checked) |
+| 233 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
 
-Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 231, the data-type tables and the known table are loaded into frames and left there for inspection.
+Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 233, the data-type tables and the known table are loaded into frames and left there for inspection.
 
 ## 8. History of test logs
 
@@ -302,6 +308,7 @@ Before test 204, the type report shows the server's version, compatibility level
 | 28 Oct 2026 | 517b842 (branch `claude/quirky-brown-w7d5xx`; sqldta 1.3.0), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | fixtures version 4; `r(description)` and the dialog's description (tests 164, 165, 225 and 226) (section 11) |
 | 29 Oct 2026 | 7be9f62 (branch `claude/quirky-brown-w7d5xx`, pull request #5; sqldta 1.3.1), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | the third pass over the dialog's layout; test 200 on the new dialog file (section 12) |
 | 23 Dec 2026 | 0c2387c (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.0, with 1.3.2), Stata 19 SE, template through ODBC Driver 13 | 228 passed, 0 failed | fixtures version 5; the dialog's helper without a dialog (test 227), the order of linked tables (228) and the first table's label rows (229) (sections 13 and 14) |
+| 23 Dec 2026 | 76a8f6f (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.1, with only the notes moved to Mata), Stata 19 SE, template through ODBC Driver 13 | 227 passed, 2 failed | fixtures version 6; test 196 stopped at `profiler clear`, a fault of the test; test 230 showed that a note longer than 67,784 bytes was lost (section 15) |
 
 ## 9. Version 1.1.0: VariableFormat and DatasetLabel
 
@@ -523,40 +530,49 @@ The Link and label queries were built from the lines of `src/sqldta.ado` by a sc
 
 - 0c2387c, 23 Dec 2026, through ODBC Driver 13 as the template: the branch and commit lines matched; fixtures version 5; 228 passed and 0 failed. Without a dialog, every action of the helper ended with r(0) and no message (test 227). The five tables gave the links, variables, labels and description expected (tests 228 and 229). `sqlrand()` on a very wide split table is still not tried (section 6).
 
-## 15. Version 1.4.1: notes set in one pass
+## 15. Version 1.4.1: a wide table with many label rows
 
 ### The question
 
-On 23 Dec 2026, after the release of 1.4.0, the maintainer came back to the third proposal of section 13, a faster description, and asked what it meant and whether it could be addressed. Stata runs one queued command at a time, so a load started with OK or Submit begins only when the description of the table has been read. The description is `sqldta if 0` with every label type, so a table with many label rows waits for its label step twice: in the description, and in the load.
+On 23 Dec 2026, after the release of 1.4.0, the maintainer came back to the third proposal of section 13, a faster description, and asked what it meant and whether it could be addressed. Stata runs one queued command at a time, so a load started with OK or Submit begins only when the description of the table has been read. The description is `sqldta if 0` with every label type, so whatever sqldta itself spends on a table is spent twice: in the description, and in the load.
 
-### What was known about the time
+### The first change, at 76a8f6f: the notes
 
-- Notes were the only label rows still applied by a loop that grows with the number of rows. Mata put the type, variable, code and text of each in four macros, and the loop then ran over a dozen Stata commands for it, three of which changed frame and one of which Mata had to compile. ValueLabel rows have been set in Mata since 20 Oct 2026, and a column has at most a few rows of the other types.
-- Width costs time as well, whatever the labels. In test 196 of the log at 0c2387c, on generated tables, `sqldta if 0` with `labels(dtanotes datalabel)` took about 0.4 s for the tables of 11 to 31 columns and 1.7 s for the one of 1,001. The connections and small queries are therefore a small part. Whether the rest is Stata's loops over the columns, or `odbc load` making the variables, was not known.
-- Nothing had been measured on a table with many notes, because no fixture had one.
+Notes were the only label rows still applied by a loop that grew with many rows of one kind: Mata put the type, variable, code and text of each in four macros, and the loop then ran over a dozen Stata commands for it. `_sqldta_lblprep` has since set every note in one pass, with the same notes, order and counts. Test 230 compares them with what the commands of 1.4.0 give, on a table made for it, `sqldta_test_notes`, with 10,000 variable notes.
 
-### Decisions
+### The log at 76a8f6f, and a profile
 
-Made by Claude, for the maintainer to confirm:
+The maintainer ran the tests on 23 Dec 2026 (Stata 19 SE, ODBC Driver 13 as the template; the branch and commit lines matched), and Stata's `profiler` on the description of a table of their own.
 
-- Every note is set in Mata, in one pass, with the same result: the same notes, order and counts. CLAUDE.md, under Labels, gives the design.
-- What the dialog reads for a description stays as it is until a log and a profile show where the rest of the time goes. The candidates are:
-  1. The dialog describes a table without the label rows of its columns, and reads those the first time a column is clicked, or a word is typed in Find, for that table. A table chosen on the Import tab and loaded at once would then not wait for them. It changes the decision of 20 Oct 2026 that a click makes no query (CLAUDE.md, Dialog): the first click on each table would wait instead.
-  2. The loops over the columns in `_sqldta_columns`, `_sqldta_select`, `_sqldta_selectlist` and `_sqldta_convert`, which for each column add to long macros and take words out of them, moved to Mata. Every load of a wide table would gain.
-  3. A description without the data query, whose only use there is to make the variables that the labels are put on. It goes with the first.
+- 227 passed and 2 failed.
+- Test 196, `dlg_describe_time`, r(4012): `profiler clear` stops when nothing has been profiled yet (section 4.1, item 16). A fault of the test, before it could show the time of each program. `capture` now goes before that command.
+- Test 230, `notes_many`, r(9): of a note of 70,005 bytes nothing was kept, although it was counted as applied (section 4.1, item 15). The commands of 1.4.0 lose it in the same way, with the message hidden by `capture`, so this is older than the change. sqldta now cuts such a text to the 67,784 bytes that fit, or a few bytes fewer if the cut would fall inside a character.
+- The notes: on `sqldta_test_notes`, a load took 0.50 s without labels and 1.03 s with its 10,112 notes, and applying the notes alone with the commands of 1.4.0 took 0.74 s.
+- Time of a description: 0.59 s for `sqldta_test_lbl` (22 columns), 2.15 s for `sqldta_test_wide` (1,001 columns), 0.52 s for the types table (31), 0.50 s for the known table (11) and 1.26 s for `sqldta_test_notes` (103). For the table of 1,001 columns the data query alone took 0.11 s, so the time was not in making the variables.
+- The profile, of a wide split table with many label rows, showed more of the time in the loops over the columns than in anything else, then in the label step, and less in all the queries together. Its figures are of a site's table and are not recorded here.
 
-### What changed
+### The second change: the lists of columns, and the variable labels
 
-- `src/sqldta.ado`, 1.4.1: `_sqldta_lblprep` sets the notes; `_sqldta_apply` no longer has commands for them.
-- `tests/create_fixtures.sql`: fixtures version 6. `sqldta_test_notes`, with 100 columns of 100 generated notes each, 100 dataset notes, and notes of text that a command line could change; its label rows are in `sqldta_test_notelabels`, because several tests read `sqldta_test_labels` whole.
-- `tests/test_sqldta.do`: test 230 compares every note of that table with what the commands of 1.4.0 give for the same rows, and shows the time of each way; test 196 describes that table too, and shows the time of the data query alone and, from Stata's `profiler`, the time spent in each program, for it and for the table of 1,001 columns; `clear mata` is 231.
-- `docs/development.md`, the README's version line, and the Distribution-Date, 20261224, because 1.4.0 has 20261223 and `ado update` compares the dates.
+Decided by Claude on that evidence, for the maintainer to confirm: the loops over the columns go to Mata, with the same results, because every load of a wide table gains and nothing that the maintainer decided changes.
 
-The options, results and messages did not change, so the help file did not.
+- `src/sqldta.ado`: the lists that `_sqldta_columns`, `_sqldta_select` and `_sqldta_convert` made with loops are made by the Mata functions `_sqldta_colprep`, `_sqldta_pick` and `_sqldta_fmtprep`; `_sqldta_sellist` and `_sqldta_joinlist` make the select list and the list of the join; the programs `_sqldta_selectlist`, `_sqldta_colexpr` and `_sqldta_varnames` are gone, and `_sqldta_colexpr` is now a Mata function. The loop that is left in `_sqldta_convert` runs over the string columns to convert alone. In the label step, `st_varlabel()` sets the variable labels that `label variable` is sure to take as they are, and `label values` runs in one frame block (CLAUDE.md, Labels and Column selection).
+- `tests/create_fixtures.sql`: fixtures version 7. `sqldta_test_widea` and `sqldta_test_wideb`, a generated table of 2,001 columns split in two, of eleven types, whose values and 13,765 label rows go by rules; `sqldta_test_varlbl`, for variable labels of awkward or long text; their label rows are in `sqldta_test_morelabels`. `sqldta_test_notes` has a second note that is too long, whose cut falls inside a character.
+- `tests/test_sqldta.do`: tests 196 and 230 corrected, and 196 describes the wide pair as well; test 231, the variable labels against `label variable`; test 232, every value and label of the wide pair against the rules of the fixtures; `clear mata` is 233.
+- The help file (the first 80 characters of a variable label, and the length of a note), `docs/development.md`, and the README's version line. The Distribution-Date is 20261224, because 1.4.0 has 20261223 and `ado update` compares the dates.
+
+### Not built: a description without the labels of the columns
+
+The dialog could describe a table without the label rows of its columns, and read those the first time that a column is clicked, or a word is typed in Find, for that table. A table chosen on the Import tab and loaded at once would then not wait for them, nor for the data query, whose only use in a description is to make the variables that the labels are put on. It changes the decision of 20 Oct 2026 that a click makes no query (CLAUDE.md, Dialog): the first click on each table would wait instead. It is the maintainer's to decide, once the time with 1.4.1 is known.
 
 ### Checks made without Stata or SQL Server
 
-`tests/create_fixtures.sql` parses without error in ScriptDom. From Stata's manuals: `st_global()` cuts a text longer than a characteristic holds without an error, and `strpos(s, char(0))` finds a binary zero. The Stata code is untested.
+The code is untested in Stata. What was done instead, with tools written in Python for the session, which are not in the repository:
+
+- An interpreter of the part of Mata that sqldta uses, made from the manual's entries, ran the new source as it is written. The loops of 76a8f6f, ported to Python by hand, and the new functions gave the same lists for 12,000 random tables, and the same labels, formats, notes and counts for 49,207 random sets of label rows. Of seven faults put into the new source on purpose, six were noticed; the seventh, a label whose 80th character is a blank, depends on what `label variable` does with it, and test 231 has it.
+- The wide pair was followed from its column query to its last label, with the values that the statements in `tests/create_fixtures.sql` give: every variable passed the check of test 232, with the counts that it expects, 780 value-label sets, 2,001 variable labels, 200 formats, 10,000 variable notes, 2 dataset notes and none skipped.
+- `tests/create_fixtures.sql`, the statements that it builds as text, and the query for the wide pair parse without error in ScriptDom.
+
+These show that the new code says the same as the old, as far as the manual describes the functions; section 4.1, item 15, is a case where it did not.
 
 ### To see where the time goes for one table
 
@@ -581,8 +597,10 @@ The report lists the programs that ran, how often, and the seconds spent in each
 
 | # | Step | Who | State |
 |---|---|---|---|
-| 1 | The change, pushed to `claude/amazing-darwin-ewra6v`, which was started again from `main` after pull request #6 was merged | Claude | done |
-| 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 6); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | to do |
-| 3 | The profile above, on a table with many label rows | maintainer | to do |
-| 4 | Decide on the candidates above | maintainer | to do |
-| 5 | Pull request into `main`, merged with a merge commit; release v1.4.1 | Claude; maintainer | to do |
+| 1 | The first change, pushed to `claude/amazing-darwin-ewra6v`, which was started again from `main` after pull request #6 was merged | Claude | done |
+| 2 | Fixtures version 6, the tests and the profile | maintainer | done, 23 Dec 2026: the log at 76a8f6f and the profile (above) |
+| 3 | The two failures, and the second change, pushed to the same branch | Claude | done |
+| 4 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 7); run `tests/test_sqldta.do` in a new Stata window; upload the log. In it, compare the lengths that test 231 shows, the times of tests 196 and 232, and the return code of `sqlrand()` in test 232 | maintainer; Claude | to do |
+| 5 | The profile above, on the same table as before | maintainer | to do |
+| 6 | Decide whether the dialog should read the labels of the columns later (above) | maintainer | to do |
+| 7 | Pull request into `main`, merged with a merge commit; release v1.4.1 | Claude; maintainer | to do |
