@@ -248,5 +248,6 @@ The dialog lists the servers in `SQLDTA_SERVERS`, the databases in `SQLDTA_DATAB
 | `note: connected to ... via fallback driver ...` | the earlier templates did not connect, usually because the machine lacks their drivers; `sqldta settings` shows the result of each; install the preferred driver, or accept the fallback |
 | `label table ... not found or not readable, so no labels applied` | the label table does not exist in that database, has another name or schema, or the login cannot read it |
 | `label table ... lacks columns of its layout` | the label table is not of the layout above; a view can give it that layout |
+| `Cannot create a row of size ... which is greater than the allowable maximum row size` | `sqlrand()` on a split table: SQL Server sorts the joined rows, and one of them is too long; load fewer columns with `sqlselect()`, or load without `sqlrand()` |
 | `columns left out because their names are not valid Stata names` | rename those columns in a view, with `AS` |
 | `variable x was long now double` | `odbc load` read an `int` column that holds a value above 2,147,483,620, the largest `long`, such as 2,147,483,647; the values are exact |

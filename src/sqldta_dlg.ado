@@ -1,4 +1,4 @@
-*! version 1.4.0 23dec2026
+*! version 1.4.1 23dec2026
 * sqldta_dlg: helper for the sqldta dialog, sqldta.dlg
 *
 *   sqldta_dlg query databases, server(name)
@@ -1110,7 +1110,8 @@ string scalar _sqldta_dlg_sentence(string scalar t, string scalar s)
 
 	s = strtrim(s)
 	if (s == "") return(t)
-	e = usubstr(s, ustrlen(s), 1)
+	// The last byte is enough: that of a character outside ASCII is above 127
+	e = substr(s, strlen(s), 1)
 	if (e != "." & e != "?" & e != "!") s = s + "."
 	return(t == "" ? s : t + " " + s)
 }

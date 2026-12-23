@@ -221,7 +221,10 @@ If the {it:if} qualifier is also given, a row is loaded only if it meets both:
 each run gives a different sample; {cmd:set seed} has no effect. The server
 reads and sorts every such row, so a sample from a large table takes time,
 although only {it:#} rows are sent to Stata. If {it:#} is more than the number
-of rows, every row is loaded.
+of rows, every row is loaded. For a split table the server sorts the joined
+rows, and it stops with a message that it cannot create a row of that size if
+a joined row is longer than 8,094 bytes; loading fewer columns, with
+{opt sqlselect()}, may avoid that.
 
 {phang}
 {opt unicode(columns)} loads the {cmd:char}, {cmd:varchar} and {cmd:text}
@@ -688,7 +691,8 @@ the order in which
 SQL Server returns them, which is not guaranteed. The notes of each table of a
 split table are ordered on their own. Unlike the {cmd:notes}
 command, {cmd:sqldta} does not replace {cmd:TS} with a time stamp. A note holds
-at most 67,784 bytes, and a longer text is cut to that.{p_end}
+at most {cmd:c(charlen)} bytes, which is about 67,780, and a longer text is cut
+to that.{p_end}
 {p 8 11 2}o{space 2}{bf:DatasetLabel} ({cmd:datalabel}): PropertyText is the data label, in place of
 {it:database}{cmd:.}{it:schema}{cmd:.}{it:table}. The first 80 characters are
 used.{p_end}

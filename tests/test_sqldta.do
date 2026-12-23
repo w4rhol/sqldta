@@ -556,31 +556,6 @@ program define t_noteloop, rclass
 	return scalar n_skipped = `ns'
 end
 
-program define t_labelloop, rclass
-	* Applies the VariableLabel rows of frame from, in their order, to frame
-	* to, with the command label variable, one row at a time, as sqldta did
-	* before 1.4.1, for comparison with the labels that sqldta sets (test
-	* 231). Returns r(n_varlabels) and r(n_skipped), which counts the rows
-	* whose ColumnName names no variable and those that the command refuses.
-	args from to
-	frame `to': unab vars : _all
-	frame `from': mata: t_noterows(st_local("vars"))
-	local nl 0
-	local ns 0
-	forvalues j = 1/`t_k' {
-		local v `t_v`j''
-		if "`v'" == "" {
-			local ++ns
-			continue
-		}
-		capture frame `to': label variable `v' `"`macval(t_x`j')'"'
-		if _rc local ++ns
-		else local ++nl
-	}
-	return scalar n_varlabels = `nl'
-	return scalar n_skipped = `ns'
-end
-
 mata:
 // Writes the lines L to the settings file fn, with CRLF line ends if crlf is
 // not 0 and a UTF-8 byte-order mark first if bom is not 0, as Notepad on
@@ -765,25 +740,49 @@ string colvector t_allnotes()
 	return(r)
 }
 
-// Prints the first element of A that differs from the same element of B, and
-// that element, each cut to 300 characters
+// Shows the first element of A that differs from the same element of B: its
+// number, the bytes of each, and up to 100 characters of each from 20 bytes
+// before the first byte that differs
 void t_firstdiff(string colvector A, string colvector B)
 {
-	real scalar i
+	real scalar i, k, lo, hi
 
 	for (i = 1; i <= min((rows(A), rows(B))); i++) {
 		if (A[i] != B[i]) {
-			printf("{txt}  sqldta:       %s\n  one at a time: %s\n", usubstr(A[i], 1, 300), usubstr(B[i], 1, 300))
+			lo = 0
+			hi = min((strlen(A[i]), strlen(B[i])))
+			while (lo < hi) {
+				k = ceil((lo + hi) / 2)
+				if (substr(A[i], 1, k) == substr(B[i], 1, k)) lo = k
+				else hi = k - 1
+			}
+			k = max((1, lo - 20))
+			printf("{txt}  element %g: %g and %g bytes, the same for %g\n", i, strlen(A[i]), strlen(B[i]), lo)
+			printf("{txt}  sqldta:        %s\n", usubstr(substr(A[i], k, .), 1, 100))
+			printf("{txt}  one at a time: %s\n", usubstr(substr(B[i], k, .), 1, 100))
 			return
 		}
 	}
 	printf("{txt}  %g and %g variables\n", rows(A), rows(B))
 }
 
+// The bytes of each note of v in the current frame, in order (test 230)
+string scalar t_notelens(string scalar v)
+{
+	string scalar s
+	real scalar j, n
+
+	n = strtoreal(st_global(v + "[note0]"))
+	if (n >= .) n = 0
+	s = ""
+	for (j = 1; j <= n; j++) s = s + " " + strofreal(strlen(st_global(v + "[note" + strofreal(j) + "]")))
+	return(s)
+}
+
 // Sets the locals t_v1, t_x1, t_v2, t_x2 and so on to the variable and the text
-// of each row of the current frame, and t_k to their number, for t_noteloop
-// and t_labelloop: _dta for a DatasetNote row, and "" if vars has no variable
-// of the name, which is matched without regard to case
+// of each row of the current frame, and t_k to their number, for t_noteloop:
+// _dta for a DatasetNote row, and "" if vars has no variable of the name,
+// which is matched without regard to case
 void t_noterows(string scalar vars)
 {
 	string colvector ty, vn, x
@@ -823,6 +822,42 @@ void t_lablens()
 	printf("{txt} %s\n", s)
 }
 
+// x with each text cut before its first binary zero
+string colvector t_cutzero(string colvector x)
+{
+	real scalar i, z
+
+	for (i = 1; i <= rows(x); i++) {
+		z = strpos(x[i], char(0))
+		if (z) x[i] = substr(x[i], 1, z - 1)
+	}
+	return(x)
+}
+
+// The number of variables of the current frame whose variable label is not the
+// text in x of the last row that has its name in vn, cut to the 80 characters
+// of a label, or empty if no row has; shows each of them (test 231)
+real scalar t_labelcheck(string colvector vn, string colvector x)
+{
+	string scalar v, want
+	real scalar i, j, n
+
+	n = 0
+	for (j = 1; j <= st_nvar(); j++) {
+		v = st_varname(j)
+		want = ""
+		for (i = 1; i <= rows(vn); i++) {
+			if (vn[i] == v) want = usubstr(x[i], 1, 80)
+		}
+		if (st_varlabel(j) != want) {
+			n++
+			printf("{txt}  %s: %g bytes: %s\n", v, strlen(st_varlabel(j)), st_varlabel(j))
+			printf("{txt}  stored as %g bytes: %s\n", strlen(want), want)
+		}
+	}
+	return(n)
+}
+
 // The number of variables of the current frame, which is in order of id, that
 // differ from the rules by which tests/create_fixtures.sql makes the columns
 // of sqldta_test_widea and sqldta_test_wideb and their label rows; shows the
@@ -837,6 +872,8 @@ real scalar t_widecheck(real scalar full)
 	real scalar i, j, k, d, big, n
 
 	n = 0
+	vals = J(0, 1, .)
+	txt = J(0, 1, "")
 	id = st_data(., "id")
 	for (j = 1; j <= st_nvar(); j++) {
 		v = st_varname(j)
@@ -4080,13 +4117,20 @@ t_result link_first_table `=_rc'
 *      counts are the same, as when the rows are applied one at a time with
 *      the commands that sqldta used before 1.4.1. The notes follow the number
 *      in PropertyCode, and an empty text is not read. A text longer than a
-*      note can hold, 67,784 bytes, is cut to that, and one byte shorter if
-*      the cut would fall inside a character; before 1.4.1 nothing of it was
-*      kept (test log of 76a8f6f). A text that holds a binary zero does not
-*      stop the next one. The times are shown.
+*      note can hold, c(charlen) bytes, is cut to that, or before it if the
+*      cut would fall inside a character; before 1.4.1 nothing of it was kept
+*      (test log of 76a8f6f). A text that holds a binary zero does not stop
+*      the next one. The log shows c(charlen), what a characteristic keeps of
+*      a text one byte longer, the bytes of each note of na, and the times.
 t_reset
 capture noisily {
 	local fnotes `fdb' dataset(`fs'.sqldta_test_notes) labeltable(`fs'.sqldta_test_notelabels)
+	frame create t230c
+	frame t230c {
+		capture mata: st_global("_dta[t_probe]", (c("charlen") + 1) * "x")
+		mata: st_numscalar("t_len", strlen(st_global("_dta[t_probe]")))
+	}
+	display as text "  c(charlen) is " %12.0fc c(charlen) "; bytes kept of a text of one more: " %12.0fc scalar(t_len)
 	forvalues i = 94/96 {
 		timer clear `i'
 	}
@@ -4107,9 +4151,10 @@ capture noisily {
 		generate double code = real(PropertyCode)
 		sort PropertyType ColumnName code
 		* The two texts that are too long, cut by hand to what a note can hold:
-		* the second is x and characters of two bytes, of which 33,891 fit
-		quietly replace PropertyText = usubstr(PropertyText, 1, 67784) if ColumnName == "na" & code == 8
-		quietly replace PropertyText = usubstr(PropertyText, 1, 33892) if ColumnName == "na" & code == 9
+		* the first is in ASCII, and the second is x and characters of two bytes
+		local chars9 = 1 + floor((c(charlen) - 1) / 2)
+		quietly replace PropertyText = usubstr(PropertyText, 1, c(charlen)) if ColumnName == "na" & code == 8
+		quietly replace PropertyText = usubstr(PropertyText, 1, `chars9') if ColumnName == "na" & code == 9
 	}
 	timer on 96
 	t_noteloop t230r t230n
@@ -4120,6 +4165,10 @@ capture noisily {
 	display as text "  seconds: labels(none) " %6.2f r(t94) ", with the notes " %6.2f r(t95) "; the notes alone, one row at a time " %6.2f r(t96)
 	assert "`got'" == "applied 10013 100 1"
 	assert "`want'" == "`got'"
+	frame t230a: mata: st_local("la", t_notelens("na"))
+	frame t230n: mata: st_local("lb", t_notelens("na"))
+	display as text "  bytes of each note of na:`la'"
+	display as text "  one row at a time:       `lb'"
 	frame t230a: mata: t_NA = t_allnotes()
 	frame t230n: mata: t_NB = t_allnotes()
 	mata: st_numscalar("t_ok", t_NA == t_NB)
@@ -4146,11 +4195,11 @@ capture noisily {
 		mata: st_numscalar("t_len", strlen(st_global("na[note8]")))
 		mata: st_numscalar("t_ok", substr(st_global("na[note8]"), 1, 15) == "Cut: 0123456789")
 		display as text "  bytes kept of a text of 70,005: " %12.0fc scalar(t_len)
-		assert scalar(t_ok) == 1 & scalar(t_len) == 67784
+		assert scalar(t_ok) == 1 & scalar(t_len) == c(charlen)
 		mata: st_numscalar("t_len", strlen(st_global("na[note9]")))
-		mata: st_numscalar("t_ok", ustrlen(st_global("na[note9]")) == 33892 & ustrinvalidcnt(st_global("na[note9]")) == 0)
+		mata: st_numscalar("t_ok", ustrlen(st_global("na[note9]")) == `chars9' & ustrinvalidcnt(st_global("na[note9]")) == 0)
 		display as text "  bytes kept of a text of 80,001 in characters of two bytes: " %12.0fc scalar(t_len)
-		assert scalar(t_ok) == 1 & scalar(t_len) == 67783
+		assert scalar(t_ok) == 1 & scalar(t_len) == 2 * `chars9' - 1
 		local n : char nz[note0]
 		local first : char nz[note1]
 		local last : char nz[note`n']
@@ -4162,31 +4211,38 @@ t_result notes_many `=_rc'
 
 * 231. Variable labels of text that a command line could change, or that is
 *      longer than the 80 characters of a label (fixture sqldta_test_varlbl):
-*      each label is the same, and the counts are the same, as when the rows
-*      are applied one at a time with the command label variable, as sqldta
-*      did before 1.4.1, whichever rows sqldta sets in Mata. The second of two
-*      rows for one variable wins. The length of each label is shown, in
-*      characters and bytes.
+*      each label is the text as it is stored, up to a binary zero if it holds
+*      one, and cut to 80 characters, and the second of two rows for one
+*      variable wins. The command label variable, which sqldta used before
+*      1.4.1, refuses a text that holds a double quote followed by a single
+*      quote with no compound quote open before it (x12), and adds those two
+*      characters to a text that ends in a backquote (x20; test log of
+*      ef9d92f). The length of each label is shown, in characters and bytes.
+*      Then the same texts are given to st_vlmodify(), with which sqldta sets
+*      value labels, and it keeps each as it is; that of x23 is left out,
+*      being longer than the 32,000 bytes of a value label.
 t_reset
 capture noisily {
 	local fvl `fdb' dataset(`fs'.sqldta_test_varlbl) labeltable(`fs'.sqldta_test_morelabels)
 	sqldta, `fvl' frame(t231a) labels(variables)
 	local got `r(labelstatus)' `=r(n_varlabels)' `=r(n_skipped)'
-	sqldta, `fvl' frame(t231b) `nolab'
 	sqldta, `fdb' dataset(`fs'.sqldta_test_morelabels) frame(t231r) `nolab' ///
 		sqlwhere(TableName = N'sqldta_test_varlbl')
 	frame t231r {
 		assert _N == 28
 		generate double code = real(PropertyCode)
 		sort ColumnName code
+		mata: t_VN = st_sdata(., "ColumnName")
+		mata: t_VL = t_cutzero(st_sdata(., "PropertyText"))
 	}
-	t_labelloop t231r t231b
-	local want applied `=r(n_varlabels)' `=r(n_skipped)'
-	display as text "  variable labels and rows skipped: `got'; one row at a time: `want'"
-	frame t231a: mata: t_lablens()
-	frame t231b: mata: t_lablens()
-	assert "`got'" == "`want'"
-	t_samelabels t231a t231b
+	display as text "  variable labels and rows skipped: `got'"
+	frame t231a {
+		mata: t_lablens()
+		mata: st_numscalar("t_bad", t_labelcheck(t_VN, t_VL))
+	}
+	display as text "  variable labels that are not as stored: " scalar(t_bad)
+	assert "`got'" == "applied 27 1"
+	assert scalar(t_bad) == 0
 	frame t231a {
 		assert "`: variable label x01'" == "A plain label"
 		mata: st_numscalar("t_ok", st_varlabel("x02") == 8 * "0123456789" & st_varlabel("x03") == 8 * "0123456789" & st_varlabel("x04") == 4 * "Twenty characters ok")
@@ -4197,6 +4253,15 @@ capture noisily {
 		assert scalar(t_ok) == 1
 		mata: st_numscalar("t_ok", st_varlabel("x10") == "He said " + char(34) + "it" + char(39) + "s" + char(34) + " twice")
 		assert scalar(t_ok) == 1
+		mata: st_numscalar("t_ok", st_varlabel("x12") == "A lone " + char(34) + char(39) + " in the text")
+		assert scalar(t_ok) == 1
+
+		mata: t_VL = select(t_VL, strlen(t_VL) :<= 32000)
+		mata: st_vlmodify("t231v", (1::rows(t_VL)), t_VL)
+		mata: st_numscalar("t_k", rows(t_VL))
+		mata: st_numscalar("t_bad", sum(st_vlmap("t231v", (1::rows(t_VL))) :!= t_VL))
+		display as text "  the same texts as " scalar(t_k) " value labels; not as stored: " scalar(t_bad)
+		assert scalar(t_k) == 27 & scalar(t_bad) == 0
 	}
 }
 t_result labels_text `=_rc'
