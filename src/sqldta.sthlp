@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 1.3.2 23dec2026}{...}
+{* *! version 1.4.0 23dec2026}{...}
 {vieweralsosee "[D] odbc" "help odbc"}{...}
 {vieweralsosee "[D] frames" "help frames"}{...}
 {vieweralsosee "[D] label" "help label"}{...}
@@ -597,7 +597,8 @@ label), {cmd:DatasetDescription} (a paragraph of a description of the table)
 or {cmd:Link} (linked table of a split table), in any case{p_end}
 {p2col:{cmd:PropertyCode}}for ValueLabel rows, the integer code; for
 VariableNote and DatasetNote rows, optionally, the order in which the notes are
-applied; for DatasetDescription rows, the number of the paragraph{p_end}
+applied; for DatasetDescription rows, the number of the paragraph; for Link
+rows, optionally, a number that gives the order of the linked tables{p_end}
 {p2col:{cmd:PropertyText}}the label or note text; for VariableFormat rows, the
 format, such as {cmd:%9.2fc}; for DatasetLabel rows, the data label; for Link rows, the
 linked table as {it:table} (in the schema of the main table) or
@@ -629,7 +630,8 @@ with TableSchema {cmd:dbo}:
 {col 9}MyTable{col 19}age{col 30}VariableNote{col 45}1{col 59}Age at admission
 {col 9}MyTable{col 30}DatasetNote{col 59}Extracted each month
 {col 9}MyTable{col 30}DatasetLabel{col 59}Hospital admissions
-{col 9}MyTable{col 19}id{col 30}Link{col 59}MyTablePart2
+{col 9}MyTable{col 19}id{col 30}Link{col 45}1{col 59}MyTablePart2
+{col 9}MyTable{col 19}id{col 30}Link{col 45}2{col 59}MyTablePart3
 
 {pstd}
 A label table of another layout, such as one that other software reads and
@@ -658,6 +660,13 @@ PropertyText are read once. ColumnName is matched to the loaded variables
 without regard to case. Label and note text is applied
 exactly as stored, including quotes, backquotes and {cmd:$}.
 
+{pstd}
+Several of the tables of a {help sqldta##links:split table} can have a row for
+the same thing, such as the data label, or the label of a column that two of
+them have. The first table's row is then the one in force: the main table's,
+then those of the linked tables in their order. Notes do not replace each
+other, so all are applied, the main table's first.
+
 {p 8 11 2}o{space 2}{bf:ValueLabel} ({cmd:values}): rows for a variable that is numeric once loaded
 are applied; rows for a variable that is a string in Stata are passed over,
 because Stata cannot attach value labels to it, and do not count as skipped.
@@ -676,14 +685,17 @@ PropertyCode are applied first, in PropertyCode order: in numeric order if
 every PropertyCode among the notes of that variable, or of the dataset, is a
 number, and otherwise in text order. Notes without a PropertyCode follow, in
 the order in which
-SQL Server returns them, which is not guaranteed. Unlike the {cmd:notes}
+SQL Server returns them, which is not guaranteed. The notes of each table of a
+split table are ordered on their own. Unlike the {cmd:notes}
 command, {cmd:sqldta} does not replace {cmd:TS} with a time stamp.{p_end}
 {p 8 11 2}o{space 2}{bf:DatasetLabel} ({cmd:datalabel}): PropertyText is the data label, in place of
 {it:database}{cmd:.}{it:schema}{cmd:.}{it:table}. The first 80 characters are
 used.{p_end}
 {p 8 11 2}o{space 2}{bf:DatasetDescription}: not applied to the data. The text of the row of the
 table loaded whose PropertyCode is 1 is returned in {cmd:r(description)}, and
-the dialog shows it.{p_end}
+the dialog shows it. If the main table of a split table has no such row, the
+first linked table that has one gives it. {cmd:r(desctable)} names the table
+it came from.{p_end}
 
 {pstd}
 A row is skipped, and counted in the summary line and in {cmd:r(n_skipped)},
@@ -702,16 +714,23 @@ and not counted.
 {pstd}
 A table whose columns are split across several tables, which share a key
 column, can be loaded as one table. The label table holds one Link row for each
-linked table: TableSchema and TableName are those of the main table,
-ColumnName is the key column, and PropertyText is the linked table, as
-{it:table}, which is then looked for in the schema of the main table, or as
-{it:schema}{cmd:.}{it:table}. Whenever the label table has Link rows for
-{opt dataset()}, {cmd:sqldta} joins the linked tables to the main table on the
-server, in the order of their PropertyText, even with
-{cmd:labels(none)}. The join is a left join, so every row of the main table
-is loaded, and the columns of a linked table are missing where it has no row
-with that key.
+linked table, of which there can be several: TableSchema and TableName are
+always those of the main table, ColumnName is the key column, and PropertyText
+is the linked table, as {it:table}, which is then looked for in the schema of
+the main table, or as {it:schema}{cmd:.}{it:table}. Whenever the label table
+has Link rows for {opt dataset()}, {cmd:sqldta} joins the linked tables to the
+main table on the server, even with {cmd:labels(none)}. The join is a left
+join, so every row of the main table is loaded, and the columns of a linked
+table are missing where it has no row with that key.
 
+{p 8 11 2}o{space 2}The variables are loaded in the order of the tables: those
+of the main table, then those of each linked table. The PropertyCode of the
+Link rows gives the order of the linked tables, as a number, such as 1, 2 and
+3. Linked tables whose PropertyCode is empty or not a number follow, in the
+order of their PropertyText.{p_end}
+{p 8 11 2}o{space 2}Only the Link rows of the main table are followed, not
+those filed under a linked table. A linked table that is given twice with the
+same key is joined once.{p_end}
 {p 8 11 2}o{space 2}The key has the same name in the main table and in every
 linked table, and must be a valid Stata name. It is loaded once, from the main
 table.{p_end}
@@ -725,8 +744,12 @@ order. A note lists the columns left out, and {cmd:r(dropped)} holds them.{p_end
 {p 8 11 2}o{space 2}{opt sqlselect()}, the {it:if} qualifier, {opt sqlwhere()}
 and {opt sqlrand()} apply to the joined table as if it were one wide table, and
 the linked tables are not read in full.{p_end}
+{p 8 11 2}o{space 2}The tables can have at most 4,096 columns in all, the most
+that SQL Server allows in one {cmd:SELECT}.{p_end}
 {p 8 11 2}o{space 2}Label rows filed under the schema and name of a linked
-table are applied as well as those of {opt dataset()}.{p_end}
+table are applied as well as those of {opt dataset()}; see
+{help sqldta##apply:How label rows are applied} for rows that two of the
+tables have for the same thing.{p_end}
 
 
 {marker types}{...}
@@ -949,7 +972,9 @@ A server, database or schema that is not listed can be typed; {bf:Refresh lists}
 then lists what depends on it. Choosing a table shows its description: the
 approximate number of rows (not shown for a view), the number of columns that
 can be loaded, its linked tables, its data label, the paragraph of its
-description whose PropertyCode is 1, and any columns that would be left out. The
+description whose PropertyCode is 1, and any columns that would be left out. If
+the table itself has no such paragraph and a linked table has one, that one is
+shown, with the name of the linked table. The
 description is read from the label table given on the {bf:Import} tab, or
 the default label table; after changing it, click {bf:Refresh lists}. Names
 that contain a double quote, a backquote, {cmd:$}, a backslash or a dot are
@@ -1118,6 +1143,8 @@ table{p_end}
 {cmd:notfound} or {cmd:failed}{p_end}
 {synopt:{cmd:r(description)}}the text of the DatasetDescription row of
 PropertyCode 1, or empty{p_end}
+{synopt:{cmd:r(desctable)}}the table that {cmd:r(description)} came from, as
+{it:schema}{cmd:.}{it:table}, or empty{p_end}
 {synopt:{cmd:r(converted)}}date-time columns, and date, bigint and wide numeric
 columns converted from strings{p_end}
 {synopt:{cmd:r(unicode)}}columns loaded as Unicode through {opt unicode()}{p_end}

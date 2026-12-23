@@ -106,7 +106,7 @@ global TEST_LABELTABLE  "DataProperties"
 global TEST_FIXTABLE    "sqldta_test_labels"
 * The version of the fixtures that this file expects, which
 * tests/create_fixtures.sql writes in sqldta_test_version
-global TEST_FIXVERSION  4
+global TEST_FIXVERSION  5
 
 display as text "test database: $TEST_FIXDATABASE"
 * The driver of each log: the template names it, and the DSN's driver is the
@@ -3567,7 +3567,7 @@ t_result readme_sample `=_rc'
 
 local fbnone labeltable("`fs'.sqldta_no_such_table")
 
-* 222. Through the fallback, the known table, the split table and the types
+* 222. Through the fallback, the known table, two split tables and the types
 *      table get the same labels, display formats, notes, data label, linked
 *      tables and counts as through the fixture label table, from rows of the
 *      predecessor's types and of the current ones, with DataType not read;
@@ -3576,7 +3576,7 @@ local fbnone labeltable("`fs'.sqldta_no_such_table")
 t_reset
 capture noisily {
 	global SQLDTA_LABELFALLBACK "`fs'.sqldta_test_oldlabels"
-	foreach d in known main types {
+	foreach d in known main types ordmain {
 		local srt = cond("`d'" == "known", "sorted", "")
 		sqldta, `fdb' dataset(`fs'.sqldta_test_`d') `fix' frame(t222a)
 		local want `=r(N)' `=r(k)' `r(links)' | `r(labelstatus)' `=r(n_vallabels)' `=r(n_varlabels)' `=r(n_formats)' `=r(n_varnotes)' `=r(n_dtanotes)' `=r(n_skipped)'
@@ -3694,17 +3694,19 @@ capture noisily {
 t_result fallback_dialog `=_rc'
 
 * 226. r(description), the text of the DatasetDescription row of PropertyCode
-*      1 of the table loaded, exactly, and not that of its linked table,
-*      through the fixture label table and through the fallback; the rows are
-*      not applied and not counted as skipped; empty with labels(none), and
-*      for a table that has no such row of PropertyCode 1, whose description
-*      in the dialog says that none is available
+*      1 of the table loaded, exactly, and not that of its linked table, which
+*      has one too, and r(desctable), the table loaded, through the fixture
+*      label table and through the fallback; the rows are not applied and not
+*      counted as skipped; both empty with labels(none), and for a table that
+*      has no such row of PropertyCode 1 and no linked table, whose
+*      description in the dialog says that none is available
 t_reset
 capture noisily {
 	mata: t_D = "First paragraph of the description, with " + char(34) + "double quotes" + char(34) + ", a " + char(96) + "backquote" + char(39) + " and " + char(36) + "HOME"
 	sqldta, `fmain' frame(t226a)
 	mata: st_numscalar("t_ok", st_global("r(description)") == t_D)
 	assert scalar(t_ok) == 1
+	assert "`r(desctable)'" == "`fs'.sqldta_test_main"
 	assert r(n_dtanotes) == 2 & r(n_skipped) == 1
 	frame t226a {
 		assert `"`_dta[note0]'"' == "2"
@@ -3713,11 +3715,12 @@ capture noisily {
 	sqldta, `fdb' dataset(`fs'.sqldta_test_main) `fbnone' frame(t226b)
 	mata: st_numscalar("t_ok", st_global("r(description)") == t_D)
 	assert scalar(t_ok) == 1 & r(n_dtanotes) == 2 & r(n_skipped) == 1
+	assert "`r(desctable)'" == "`fs'.sqldta_test_main"
 	global SQLDTA_LABELFALLBACK
 	sqldta, `fmain' frame(t226c) labels(none)
-	assert `"`r(description)'"' == ""
+	assert `"`r(description)'"' == "" & "`r(desctable)'" == ""
 	sqldta, `fsrc' dataset(`fs'.sqldta_test_types) frame(t226d)
-	assert `"`r(description)'"' == "" & r(n_skipped) == 0
+	assert `"`r(description)'"' == "" & "`r(desctable)'" == "" & r(n_skipped) == 0
 	sqldta_dlg query describe, server("$TEST_SERVER") database("$TEST_FIXDATABASE") ///
 		dataset(`fs'.sqldta_test_types) `fix'
 	display as text `"  text: `r(text)'"'
@@ -3743,16 +3746,97 @@ capture noisily {
 }
 t_result dlg_closed `=_rc'
 
-* 228. After clear mata, sqldta either still works or asks for discard; after
+* 228. The linked tables of a split table are joined in the order of the
+*      PropertyCode of their Link rows, as a number (1, 2, 10), and then those
+*      without one; a link given twice is followed once. The variables follow
+*      in that order, and a column that several linked tables have comes from
+*      the first of them; the others are in r(dropped). The same with
+*      labels(none).
+t_reset
+capture noisily {
+	foreach l in all none {
+		sqldta, `fsrc' dataset(`fs'.sqldta_test_ordmain) frame(t228`l') labels(`l')
+		display as text "  links: `r(links)'"
+		assert "`r(links)'" == "`fs'.sqldta_test_ordc `fs'.sqldta_test_ordb `fs'.sqldta_test_orda `fs'.sqldta_test_ordd"
+		assert "`r(linkkeys)'" == "id id id id"
+		assert `"`r(dropped)'"' == "`fs'.sqldta_test_ordb.shared, `fs'.sqldta_test_orda.shared"
+		assert r(N) == 3 & r(k) == 7
+		frame t228`l' {
+			unab vl : _all
+			display as text "  variables: `vl'"
+			assert "`vl'" == "id m1 shared c1 b1 a1 d1"
+			assert shared == id
+			assert m1 == 10 + id & a1 == 20 + id & b1 == 30 + id & c1 == 40 + id & d1 == 50 + id
+		}
+	}
+}
+t_result link_order `=_rc'
+
+* 229. Where several tables of a split table have a row for the same thing,
+*      the first table's is applied, the main table, then the linked tables
+*      in order: the data label, and the variable label and value labels of a
+*      column that three of them have. Notes are applied table by table in
+*      that order. r(description) is that of the first table that has one of
+*      PropertyCode 1, here a linked table, which r(desctable) and the dialog
+*      name. For a view of the main table that has no label rows but its Link
+*      rows, the data label and the description are those of its first linked
+*      table.
+t_reset
+capture noisily {
+	sqldta, `fsrc' dataset(`fs'.sqldta_test_ordmain) frame(t229a)
+	local got `r(labelstatus)' `=r(n_vallabels)' `=r(n_varlabels)' `=r(n_formats)' `=r(n_varnotes)' `=r(n_dtanotes)' `=r(n_skipped)'
+	display as text "  sqldta_test_ordmain: `got'"
+	assert "`got'" == "applied 1 4 0 2 4 0"
+	assert `"`r(description)'"' == "M description, of c"
+	assert "`r(desctable)'" == "`fs'.sqldta_test_ordc"
+	frame t229a {
+		assert `"`: data label'"' == "Main table of five"
+		assert `"`: variable label id'"' == "Key of the five tables"
+		assert `"`: variable label shared'"' == "M label of shared, under c"
+		assert `"`: label (shared) 1'"' == "M one, under c"
+		assert `"`: label (shared) 2'"' == "A two, under a"
+		assert `"`: label (shared) 3'"' == "M three, under c"
+		assert `"`shared[note0]'"' == "2"
+		assert `"`shared[note1]'"' == "M note on shared, under c"
+		assert `"`shared[note2]'"' == "A note on shared, under b"
+		assert `"`_dta[note0]'"' == "4"
+		assert `"`_dta[note1]'"' == "Note 1 of the main table"
+		assert `"`_dta[note2]'"' == "Note 2 of the main table"
+		assert `"`_dta[note3]'"' == "Note 1 of c"
+		assert `"`_dta[note4]'"' == "Note 1 of a"
+	}
+	sqldta, `fsrc' dataset(`fs'.sqldta_test_ordview) frame(t229b)
+	local got `r(labelstatus)' `=r(n_vallabels)' `=r(n_varlabels)' `=r(n_formats)' `=r(n_varnotes)' `=r(n_dtanotes)' `=r(n_skipped)'
+	display as text "  sqldta_test_ordview: `got'"
+	assert "`got'" == "applied 1 3 0 1 1 0"
+	assert `"`r(description)'"' == "Z description, of a"
+	assert "`r(desctable)'" == "`fs'.sqldta_test_orda"
+	frame t229b {
+		unab vl : _all
+		assert "`vl'" == "id m1 shared a1 b1"
+		assert `"`: data label'"' == "A data label, under a"
+		assert `"`: variable label shared'"' == "A label of shared, under a"
+		assert `"`: label (shared) 1'"' == "A one, under a"
+	}
+	sqldta_dlg query describe, server("$TEST_SERVER") database("$TEST_FIXDATABASE") ///
+		dataset(`fs'.sqldta_test_ordmain) `fix'
+	assert r(rc) == 0 & "`r(desctable)'" == "`fs'.sqldta_test_ordc"
+	display as text `"  text: `r(text)'"'
+	local want About 3 rows; 7 columns can be loaded. Linked tables: `fs'.sqldta_test_ordc, `fs'.sqldta_test_ordb, `fs'.sqldta_test_orda, `fs'.sqldta_test_ordd. Main table of five. Description of the linked table `fs'.sqldta_test_ordc: M description, of c. Columns left out: `fs'.sqldta_test_ordb.shared, `fs'.sqldta_test_orda.shared.
+	assert `"`r(text)'"' == `"`want'"'
+}
+t_result link_first_table `=_rc'
+
+* 230. After clear mata, sqldta either still works or asks for discard; after
 *      discard it works. This test clears the Mata functions of this file, so
 *      it must stay last.
 t_reset
 capture noisily {
 	clear mata
-	capture noisily sqldta if num == 1, `fmain' frame(t228a)
+	capture noisily sqldta if num == 1, `fmain' frame(t230a)
 	display as text "after clear mata: r(" _rc ")"
 	discard
-	sqldta if num == 1, `fmain' frame(t228b)
+	sqldta if num == 1, `fmain' frame(t230b)
 	assert r(N) == 1
 }
 t_result if_clear_mata `=_rc'

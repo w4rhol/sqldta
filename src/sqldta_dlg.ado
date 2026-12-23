@@ -1,4 +1,4 @@
-*! version 1.3.2 23dec2026
+*! version 1.4.0 23dec2026
 * sqldta_dlg: helper for the sqldta dialog, sqldta.dlg
 *
 *   sqldta_dlg query databases, server(name)
@@ -180,15 +180,15 @@ end
 * labels(all), so that they are exactly what a load would give; unicode(*)
 * makes sqldta list in r(unicode) the char, varchar and text columns, which
 * unicode() affects. The number of rows comes from sys.partitions and is
-* missing for a view. Returns
-* r(rc), r(columns) (the variables a load would give, in order), r(textcols)
-* (the char, varchar and text columns), r(links), r(dropped),
-* r(labelstatus), r(datalabel) (empty unless a DatasetLabel row gives one),
-* r(description) (the DatasetDescription paragraph of PropertyCode 1, or
-* empty), r(n_notes), r(note1), r(note2) and so on, r(rows), and r(text), the
-* description that the dialog shows, made from the others. The text of each
-* column, which query column returns, is kept until the next description,
-* and emptied if this one fails.
+* missing for a view. Returns r(rc), r(columns) (the variables a load would
+* give, in order), r(textcols) (the char, varchar and text columns), r(links),
+* r(dropped), r(labelstatus), r(datalabel) (empty unless a DatasetLabel row
+* gives one), r(description) and r(desctable) (the DatasetDescription
+* paragraph of PropertyCode 1 and the table it describes, which is a linked
+* table if the table itself has none), r(n_notes), r(note1), r(note2) and so
+* on, r(rows), and r(text), the description that the dialog shows, made from
+* the others. The text of each column, which query column returns, is kept
+* until the next description, and emptied if this one fails.
 program define _sqldta_dlg_describe, rclass
 	version 16
 	syntax , SERver(string) DATABase(string) DATASet(string) [LABELTable(string)]
@@ -212,6 +212,7 @@ program define _sqldta_dlg_describe, rclass
 	local labelstatus `r(labelstatus)'
 	local textcols `r(unicode)'
 	mata: st_local("description", st_global("r(description)"))
+	local desctable `"`r(desctable)'"'
 
 	local columns
 	local datalabel
@@ -261,6 +262,7 @@ program define _sqldta_dlg_describe, rclass
 	return local textcols `textcols'
 	return local datalabel `"`macval(datalabel)'"'
 	return local description `"`macval(description)'"'
+	return local desctable `"`desctable'"'
 	return scalar n_notes = `nn'
 	forvalues i = 1/`nn' {
 		return local note`i' `"`macval(note`i')'"'
@@ -848,11 +850,12 @@ string scalar _sqldta_dlg_names(string colvector s)
 // only the start of a long description: the number of rows and of columns,
 // the linked tables, whether the label table was found, then the data label
 // and the DatasetDescription paragraph of PropertyCode 1, and last the
-// columns left out. Dataset notes are not shown (the maintainer's choice of
-// 28 Oct 2026). Each part ends with a full stop.
+// columns left out. A paragraph that is a linked table's, because the table
+// itself has none, is introduced as such. Dataset notes are not shown (the
+// maintainer's choice of 28 Oct 2026). Each part ends with a full stop.
 string scalar _sqldta_dlg_text()
 {
-	string scalar t, status
+	string scalar t, status, d
 	real scalar rows, k
 
 	rows = strtoreal(st_local("rows"))
@@ -864,8 +867,10 @@ string scalar _sqldta_dlg_text()
 	else if (status == "failed") t = _sqldta_dlg_sentence(t, "The label table could not be read, so there is no description")
 	else {
 		t = _sqldta_dlg_sentence(t, st_local("datalabel"))
-		if (st_local("description") != "") t = _sqldta_dlg_sentence(t, st_local("description"))
-		else t = _sqldta_dlg_sentence(t, "No dataset description available")
+		d = st_local("description")
+		if (d == "") d = "No dataset description available"
+		else if (anyof(tokens(st_local("links")), st_local("desctable"))) d = "Description of the linked table " + st_local("desctable") + ": " + d
+		t = _sqldta_dlg_sentence(t, d)
 	}
 	if (st_local("dropped") != "") t = _sqldta_dlg_sentence(t, "Columns left out: " + st_local("dropped"))
 	return(t)

@@ -15,6 +15,7 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.3.0: DatasetDescription rows, `r(description)` and the dialog's description; fixtures version 4. Its log at 517b842 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #4; the tag v1.3.0 is on 32a11bf (section 11).
 - sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
 - sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`: the dialog closed, or another choice made in it, while a table is described. No log yet, so it is untested (section 13).
+- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. No log yet, so it is untested (section 14).
 
 ## 2. The archive
 
@@ -43,7 +44,7 @@ The maintainer runs Stata and SQL Server Management Studio (SSMS). Claude writes
 
 1. Claude commits and pushes to the session branch, says exactly what changed, and says what to run.
 2. The maintainer brings the clone up to date with RStudio's Git pane on a machine that has git: choose the session branch in the branch list, then click Pull.
-3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,161 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm` and 94 in `sqldta_test_oldlabels` (fixtures version 4).
+3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm` and 123 in `sqldta_test_oldlabels` (fixtures version 5).
 4. On the machine with Stata, which has no git, from the root of the clone, in a new Stata window: `do tests/test_sqldta.do`. The installed release is not touched (CLAUDE.md, Working method; docs/development.md). For interactive work, `do dev` switches a session to the clone's `src/`, and `do dev release` switches it back.
 5. The maintainer uploads `tests/test_sqldta.log`. Claude checks that its `branch:` and `commit:` lines, near the top, match the pushed head, then reads the result, fixes what failed, says exactly what changed, and waits for the next log.
 
@@ -156,7 +157,9 @@ Other findings:
 - `datetime` and `smalldatetime` read text of the form `yyyy-mm-dd hh:mm:ss` according to the login's language and DATEFORMAT, which under British English reads the day first. The form with a `T`, `yyyy-mm-ddThh:mm:ss`, and `'YYYYMMDD'` are read the same way everywhere. `date`, `datetime2` and `datetimeoffset` read `yyyy-mm-dd` the same way everywhere.
 - SSMS may assume a file's encoding wrongly, so `tests/create_fixtures.sql` is kept in ASCII and writes other characters with `NCHAR()` and `CHAR()`.
 - SQL Server compiles a batch as a whole. A statement that names a column that an existing table does not have fails when the batch is compiled, before any statement of the batch runs, so a DROP earlier in the same batch does not help; a table that does not exist yet is resolved when the statement runs. So a script that recreates its objects drops them in a batch of their own first (CLAUDE.md, Coding conventions).
-- `ORDER BY` of text follows the database's collation, under which a full stop and an underscore may sort either way round; Link rows are followed in the order of their PropertyText, so the fixtures keep two linked tables in `ref`, whose name sorts before `sqldta_` under any collation (section 5).
+- `ORDER BY` of text follows the database's collation, under which a full stop and an underscore may sort either way round; Link rows without a number are followed in the order of their PropertyText, so the fixtures keep two linked tables in `ref`, whose name sorts before `sqldta_` under any collation (section 5).
+- One SELECT can have at most 4,096 columns, and an ordinary table 1,024 ([Maximum capacity specifications for SQL Server](https://learn.microsoft.com/en-us/sql/sql-server/maximum-capacity-specifications-for-sql-server), searched on 23 Dec 2026).
+- A sort needs a work table that holds every column of the rows sorted, and a query that needs a work table whose rows would be longer than 8,060 bytes, counting columns of fixed length in full, stops with error 8618 ([Maximum Row Size and Query Hints](https://learn.microsoft.com/en-us/archive/blogs/craigfr/maximum-row-size-and-query-hints), read through a search on 23 Dec 2026). What it may mean for `sqlrand()` is in section 6.
 - Trailing spaces: `char(n)` and `nchar(n)` are padded with spaces to `n`, and ODBC returns the padding. Comparisons with `=` ignore trailing spaces, and `LEN()` counts characters without them, whereas `DATALENGTH()` counts bytes with them. With the default ANSI_PADDING ON, a `varchar` value keeps any trailing spaces it was stored with.
 - sqldta is specific to SQL Server (`TOP`, `NEWID()`, brackets, `N'...'`, `OBJECT_ID()`, collations), and its column query reads `sys.all_columns`; SQL Server's documentation advises against INFORMATION_SCHEMA for finding the schema of an object.
 - Whether names compare with regard to case depends on the database collation; under a case-sensitive collation a table can have both `var1` and `Var1`. Stata names are case-sensitive.
@@ -243,11 +246,13 @@ The fixtures of the earlier design were dropped from the databases that held the
 - Whether to add a Char type for other characteristics, with the name in PropertyCode and the value in PropertyText.
 - Whether `_sqldta_odbc` should also put `clear` and the connection before `exec()`; sqldta's own clearing of the target frame already avoids the error (test 168), so this is not needed for correctness.
 - Whether the description in the dialog is fast enough on tables with many label rows. On 23 Dec 2026 the maintainer reported that a load started with OK or Submit begins only once the description has been read, which is noticeable for such a table (section 13). Where the time goes has not been measured. To find out, for one such table, after `set rmsg on`: `sqldta if 0, database(MyDatabase) dataset(dbo.MyTable) frame(t) clear` with `labels(none)`, with `labels(varnotes)` and with every label type. Notes are applied one at a time by a loop of Stata commands, which could move to Mata; and the description could make fewer connections, for example by not running sqldta itself.
+- Whether `sqlrand()` works on a split table of very many columns. `ORDER BY NEWID()` sorts the joined rows, which can be longer than 8,060 bytes although each table's are not (section 4.3). Not tried. If it stops with error 8618, the sample could be drawn from the main table's rows before the join.
+- Whether the dialog should show the description of every table of a split table that has one. It shows the main table's, or the first linked table's when the main table has none (section 14).
 - An optional GitHub Actions check on pull requests that fails when a commit's author or committer address is not one of the allowed noreply addresses, or when a file contains a term from a list kept as a repository secret, printing only file names and line numbers.
 
 ## 7. Tests
 
-`tests/test_sqldta.do` has 226 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
+`tests/test_sqldta.do` has 228 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
 
 | Tests | Cover |
 |---|---|
@@ -268,12 +273,14 @@ The fixtures of the earlier design were dropped from the databases that held the
 | 202 | a label table without the columns of the layout, `sqldta_test_otherlayout` |
 | 204 to 209, 211 | the settings file, precedence of option, global and file, `macro drop _all`, connection templates tried in order, the helper's choice of template, the example settings file, and the example where `net install` puts it |
 | 212 to 221 | the README's examples of `sqlwhere()` and the `if` qualifier on `sqldta_test_adm`, for January 2023, each compared with its Stata equivalent; a subquery and a sample of 10 |
-| 222 to 225 | `SQLDTA_LABELFALLBACK` with `sqldta_test_oldlabels`: the same labels as through the fixture label table, read only when the label table is not found, by name in any schema, from the settings file, a fallback not found or of another layout, and the dialog's description |
-| 226 | `r(description)` through the fixture label table and the fallback, not counted as skipped, empty with `labels(none)` or without a row of PropertyCode 1; the dialog's text then |
+| 222 to 225 | `SQLDTA_LABELFALLBACK` with `sqldta_test_oldlabels`: the same labels, and linked tables in the same order, as through the fixture label table, read only when the label table is not found, by name in any schema, from the settings file, a fallback not found or of another layout, and the dialog's description |
+| 226 | `r(description)` and `r(desctable)` through the fixture label table and the fallback, not counted as skipped, empty with `labels(none)` or without a row of PropertyCode 1; the dialog's text then |
 | 227 | the helper's actions with no dialog open end without an error |
-| 228 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
+| 228 | a table split across five: the linked tables joined in the order of PropertyCode as a number, one without a number last, one given twice joined once; the order of the variables; a column that three of the tables have |
+| 229 | the same tables: which table's data label, variable label, value labels and description apply, the order of the notes, and the dialog's text; a view that has only Link rows |
+| 230 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
 
-Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 228, the data-type tables and the known table are loaded into frames and left there for inspection.
+Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 230, the data-type tables and the known table are loaded into frames and left there for inspection.
 
 ## 8. History of test logs
 
@@ -454,6 +461,52 @@ After `do dev`, with a table that has many label rows, so that its description t
 | # | Step | Who | State |
 |---|---|---|---|
 | 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
-| 2 | Pull; run `tests/test_sqldta.do` in a new Stata window; upload the log; try the dialog by hand (above) | maintainer | to do |
+| 2 | The run of section 14, step 2, which covers this version as well; try the dialog by hand (above) | maintainer | to do |
+
+The later steps are those of section 14.
+
+## 14. Version 1.4.0: several linked tables, their order and their labels
+
+### The questions
+
+With the report of section 13, on 23 Dec 2026, the maintainer raised two things about split tables and left their design to Claude:
+
+- The main table and a linked table can each have a DatasetDescription row of PropertyCode 1.
+- Whether sqldta handles three or four linked tables, and whether Link rows need a number for the order in which the tables are added, because the order of the variables may matter to some users.
+
+### What the code did before
+
+- Any number of linked tables worked: the fixtures' `sqldta_test_main` has two, and tests 36 to 39 join three tables. They came in the order of their names (PropertyText), so that a name ending in 10 came before one ending in 2.
+- Only the main table's description was read. When the main table had none, the dialog said that none was available, although a linked table had one.
+- When two of the tables had a data label, or a label for the same column, such as the key, the one kept was the last that SQL Server returned. Dataset notes numbered from 1 in two tables were interleaved.
+
+### Decisions
+
+Made by Claude, for the maintainer to confirm; the design and its reasons are in CLAUDE.md, under Split tables and Labels.
+
+- The PropertyCode of a Link row gives the order, as a number. Without numbers the order is as it was.
+- The first table that has a row for a thing gives it: the main table, then the linked tables in order. Notes are applied table by table in that order.
+- The description is the main table's; if it has none, the first linked table's that has one, which the dialog introduces with that table's name. `r(desctable)` names the table.
+- This is a commit of its own, after that of 1.3.2, so that 1.3.2 can be released without it.
+
+### What changed
+
+- `src/sqldta.ado`: `_sqldta_meta` (the order of the Link rows, and a link given twice), `_sqldta_labels` (the number of the table of each row, the order in which rows are applied, `r(desctable)`), `_sqldta_desc` and `_sqldta_lblprep`. In the last, a value label that `label define` must set, because its text holds quotes that Mata's route does not take, was applied after every other, so that it replaced a later row for the same code; such a later row now goes through `label define` too.
+- `src/sqldta_dlg.ado`: `r(desctable)`, and the words before a linked table's description.
+- `tests/create_fixtures.sql`: fixtures version 5. `sqldta_test_ordmain`, linked to `sqldta_test_orda`, `_ordb`, `_ordc` and `_ordd`; the view `sqldta_test_ordview`; their 31 label rows, of which 29 are copied to `sqldta_test_oldlabels`.
+- `tests/test_sqldta.do`: tests 228 and 229; test 222 loads `sqldta_test_ordmain` too; test 226 checks `r(desctable)`; `clear mata` is 230.
+- The help file, `docs/setup.md`, the comment of `examples/data_properties_view.sql` and the README's version line.
+
+### Checks made without Stata or SQL Server
+
+The Link and label queries were built from the lines of `src/sqldta.ado` by a script that imitates Stata's macros, and they and `tests/create_fixtures.sql` parse without error in Microsoft's T-SQL parser, ScriptDom. The same queries, run in SQLite on the fixture label rows, with the sorting and applying of the ado code rewritten in Python, gave the links, labels, notes, description and counts that tests 228 and 229 expect, the same through both layouts, as test 222 requires, and the counts that the earlier tests expect of the split tables already in the fixtures. These checks are of the queries and of the expected values, not of the Stata code, which remains untested until a log passes.
+
+### Steps
+
+| # | Step | Who | State |
+|---|---|---|---|
+| 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
+| 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 5); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | to do |
 | 3 | Fix what fails, until a log passes on the head | Claude; maintainer | to do |
-| 4 | Pull request into `main`, merged with a merge commit; release | Claude; maintainer | to do |
+| 4 | Confirm the decisions above, or change them | maintainer | to do |
+| 5 | Pull request into `main`, merged with a merge commit; release | Claude; maintainer | to do |

@@ -21,7 +21,8 @@
 --   ColumnName    the column; empty for rows about the table itself
 --   PropertyType  ValueLabel, VariableLabel, VariableFormat, VariableNote,
 --                 DatasetNote, DatasetLabel or Link
---   PropertyCode  the code of a value label; the order of a note
+--   PropertyCode  the code of a value label; the order of a note or of a
+--                 linked table
 --   PropertyText  the label, note, display format, data label or linked table
 -- The view takes them from ref.MyLabelTable as follows:
 --   Dataset   -> TableName, through ref.DataPropertyTables, with TableSchema

@@ -165,7 +165,7 @@ The label table is optional. It holds the labels, formats and notes of the table
 | `TableName` | name of that table or view |
 | `ColumnName` | column name; empty for DatasetNote and DatasetLabel rows; for Link rows, the key column |
 | `PropertyType` | `ValueLabel` (value label), `VariableLabel` (variable label), `VariableFormat` (display format), `VariableNote` (variable note), `DatasetNote` (dataset note), `DatasetLabel` (data label), `DatasetDescription` (a paragraph of a description of the table, which the dialog shows when its PropertyCode is 1) or `Link` (linked table of a split table), in any case |
-| `PropertyCode` | for ValueLabel rows, the integer code; for VariableNote and DatasetNote rows, optionally, the order in which the notes are applied; for DatasetDescription rows, the number of the paragraph |
+| `PropertyCode` | for ValueLabel rows, the integer code; for VariableNote and DatasetNote rows, optionally, the order in which the notes are applied; for DatasetDescription rows, the number of the paragraph; for Link rows, optionally, a number that gives the order of the linked tables |
 | `PropertyText` | the label or note text; for VariableFormat rows, the format, such as `%9.2fc`; for DatasetLabel rows, the data label; for Link rows, the linked table as `table` (in the schema of the main table) or `schema.table` |
 
 The rows of a table are those whose TableSchema and TableName are its schema and name, so tables of the same name in different schemas have rows of their own. Rows of the types `Format` and `DataLabel`, the names that `sqldta` 1.0.0 used, are read as `VariableFormat` and `DatasetLabel` rows, so a label table or view made for that version keeps working; new rows should use the new names. All the columns are of character types, so that other software can read the same table; `sqldta` checks that a ValueLabel row's PropertyCode is a whole number before it applies it. Other columns may be present and are not read. `help sqldta` sets out how each kind of row is applied and when a row is skipped.
@@ -193,13 +193,18 @@ CREATE INDEX IX_DataProperties_Table ON ref.DataProperties (TableSchema, TableNa
 | dbo | MyTable | age | VariableNote | 1 | Age at admission |
 | dbo | MyTable | | DatasetNote | | Extracted each month |
 | dbo | MyTable | | DatasetLabel | | Hospital admissions |
-| dbo | MyTable | id | Link | | MyTablePart2 |
+| dbo | MyTable | id | Link | 1 | MyTablePart2 |
+| dbo | MyTable | id | Link | 2 | MyTablePart3 |
 
 The index is optional. `sqldta` selects label rows by TableSchema, TableName and PropertyType, for each load and for each table chosen in the dialog, so on a large label table the index saves reading the whole table each time. It needs those columns to be of a type with a length, such as `varchar(128)` or `nvarchar(128)`, not `varchar(max)` or `nvarchar(max)`. `sqldta` compares them with Unicode text, so in a database whose collation is a SQL collation, with a name that begins with `SQL_`, the index is used only if they are `nvarchar`; with a Windows collation, such as `Latin1_General_CI_AS`, `varchar` columns can use it too.
 
 ### Split tables
 
 A table whose columns are split across several tables that share a key column can be loaded as one. The label table holds one Link row for each linked table, with the main table's schema and name in TableSchema and TableName, the key in ColumnName, and the linked table in PropertyText. `sqldta` then joins the linked tables to the main table on the server, with a left join. Only 1:1 links are supported: `sqldta` stops with error 459 if the key repeats in a linked table.
+
+There can be several linked tables, as in the example above, where `MyTable` is split across three tables. Every Link row is filed under the main table; a Link row filed under a linked table is not followed. Number the linked tables 1, 2, 3 and so on in PropertyCode to set the order in which their columns are loaded, after those of the main table. Linked tables without a number come last, in the order of their names. The tables can have at most 4,096 columns in all, the [most that SQL Server allows in one SELECT](https://learn.microsoft.com/en-us/sql/sql-server/maximum-capacity-specifications-for-sql-server).
+
+The labels, formats and notes of a linked table's columns can be filed under that table or under the main table. If two of the tables have a row for the same thing, such as a data label or the label of the key, the first table's is used: the main table's, then those of the linked tables in order. Notes are all applied, in the same order. The dialog shows the main table's description, and the first linked table's only if the main table has none.
 
 ### A label table of another layout
 
