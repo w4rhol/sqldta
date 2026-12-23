@@ -14,8 +14,8 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.2.0: backward support for a predecessor's label table, `SQLDTA_LABELFALLBACK`, and `examples/data_properties_view.sql`; fixtures version 3. Its log at 7992273 showed 224 passed and 0 failed, through ODBC Driver 13 as the template, after the log at 600d792 had shown two faults of the tests. Merged in pull request #3; the tag v1.2.0 is on 7ea85f0 (section 10).
 - sqldta 1.3.0: DatasetDescription rows, `r(description)` and the dialog's description; fixtures version 4. Its log at 517b842 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #4; the tag v1.3.0 is on 32a11bf (section 11).
 - sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
-- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`: the dialog closed, or another choice made in it, while a table is described. No log yet, so it is untested (section 13).
-- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. No log yet, so it is untested (section 14).
+- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
+- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. No pull request yet (section 14).
 
 ## 2. The archive
 
@@ -43,7 +43,7 @@ The maintainer runs Stata and SQL Server Management Studio (SSMS). Claude writes
 ### The loop
 
 1. Claude commits and pushes to the session branch, says exactly what changed, and says what to run.
-2. The maintainer brings the clone up to date with RStudio's Git pane on a machine that has git: choose the session branch in the branch list, then click Pull.
+2. The maintainer brings the clone up to date with RStudio's Git pane on a machine that has git: choose the session branch in the branch list, then click Pull. If the Git pane is missing, see below.
 3. If `tests/create_fixtures.sql` changed, the maintainer opens it in SSMS and executes it. It works only in `_sqldtaTesting`, drops every object it creates first, and ends by listing the rows of each fixture table: 1,192 in the fixture label table and in `ref.DataProperties`, 1,000 in `sqldta_test_known`, 20,000 in `sqldta_test_adm` and 123 in `sqldta_test_oldlabels` (fixtures version 5).
 4. On the machine with Stata, which has no git, from the root of the clone, in a new Stata window: `do tests/test_sqldta.do`. The installed release is not touched (CLAUDE.md, Working method; docs/development.md). For interactive work, `do dev` switches a session to the clone's `src/`, and `do dev release` switches it back.
 5. The maintainer uploads `tests/test_sqldta.log`. Claude checks that its `branch:` and `commit:` lines, near the top, match the pushed head, then reads the result, fixes what failed, says exactly what changed, and waits for the next log.
@@ -54,6 +54,9 @@ Reading a log:
 - `grep -a -n -E "^FAIL|SQLDTA TESTS|^Failed|^branch:|^commit:" <log>` gives the summary. The output of a failing test is just above its FAIL line.
 - Before test 1, the log names the files of the package found in the clone's `src/` and the version of the fixtures; if either check fails, the run stops there with a message. When the version cannot be read, the driver's message is shown above it (since the change after the log at 5e732d3, section 9).
 - The type report starts at the lines that begin `TYPE REPORT`.
+- A log can hold bytes that Windows-1252 does not define, at which `iconv` stops; Python's `cp1252` with `errors="replace"` reads the whole file.
+
+If RStudio shows no Git pane for a clone that is open as a project, `git status` in RStudio's Terminal gives the reason. Since version 2.55 (June 2026), [Git for Windows](https://groups.google.com/g/git-packagers/c/5dxsvB6qsrc) refuses a repository on a network path, a mapped drive included, with `detected dubious ownership`, until git's setting `safe.directory` lists it. RStudio then shows no Git pane, and offers to create a repository when Git is chosen in the project's options; the answer to that is No. The message gives the command that lists the repository, and the pane comes back when the project is opened again (the maintainer, 23 Dec 2026). A path that ends in `/*` lists every repository under a folder: tried with git 2.55 on Linux, where 2.43 did not accept it, and not on Windows. The setting is kept on each machine.
 
 ### Branches, pull requests and releases
 
@@ -160,6 +163,7 @@ Other findings:
 - `ORDER BY` of text follows the database's collation, under which a full stop and an underscore may sort either way round; Link rows without a number are followed in the order of their PropertyText, so the fixtures keep two linked tables in `ref`, whose name sorts before `sqldta_` under any collation (section 5).
 - One SELECT can have at most 4,096 columns, and an ordinary table 1,024 ([Maximum capacity specifications for SQL Server](https://learn.microsoft.com/en-us/sql/sql-server/maximum-capacity-specifications-for-sql-server), searched on 23 Dec 2026).
 - A sort needs a work table that holds every column of the rows sorted, and a query that needs a work table whose rows would be longer than 8,060 bytes, counting columns of fixed length in full, stops with error 8618 ([Maximum Row Size and Query Hints](https://learn.microsoft.com/en-us/archive/blogs/craigfr/maximum-row-size-and-query-hints), read through a search on 23 Dec 2026). What it may mean for `sqlrand()` is in section 6.
+- `ROW_NUMBER() OVER (PARTITION BY ...)` takes an `nvarchar(max)` column: the label query of a split table partitions by PropertyText cast to that type, and tests 36 to 39, 228 and 229 passed (log of 0c2387c).
 - Trailing spaces: `char(n)` and `nchar(n)` are padded with spaces to `n`, and ODBC returns the padding. Comparisons with `=` ignore trailing spaces, and `LEN()` counts characters without them, whereas `DATALENGTH()` counts bytes with them. With the default ANSI_PADDING ON, a `varchar` value keeps any trailing spaces it was stored with.
 - sqldta is specific to SQL Server (`TOP`, `NEWID()`, brackets, `N'...'`, `OBJECT_ID()`, collations), and its column query reads `sys.all_columns`; SQL Server's documentation advises against INFORMATION_SCHEMA for finding the schema of an object.
 - Whether names compare with regard to case depends on the database collation; under a case-sensitive collation a table can have both `var1` and `Var1`. Stata names are case-sensitive.
@@ -296,6 +300,7 @@ Before test 204, the type report shows the server's version, compatibility level
 | 23 Oct 2026 | 7992273 (branch `claude/quirky-brown-w7d5xx`; sqldta 1.2.0), Stata 19 SE, template through ODBC Driver 13 | 224 passed, 0 failed | `SQLDTA_LABELFALLBACK`, tests 222 to 225 (section 10) |
 | 28 Oct 2026 | 517b842 (branch `claude/quirky-brown-w7d5xx`; sqldta 1.3.0), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | fixtures version 4; `r(description)` and the dialog's description (tests 164, 165, 225 and 226) (section 11) |
 | 29 Oct 2026 | 7be9f62 (branch `claude/quirky-brown-w7d5xx`, pull request #5; sqldta 1.3.1), Stata 19 SE, template through ODBC Driver 13 | 225 passed, 0 failed | the third pass over the dialog's layout; test 200 on the new dialog file (section 12) |
+| 23 Dec 2026 | 0c2387c (branch `claude/amazing-darwin-ewra6v`; sqldta 1.4.0, with 1.3.2), Stata 19 SE, template through ODBC Driver 13 | 228 passed, 0 failed | fixtures version 5; the dialog's helper without a dialog (test 227), the order of linked tables (228) and the first table's label rows (229) (sections 13 and 14) |
 
 ## 9. Version 1.1.0: VariableFormat and DatasetLabel
 
@@ -456,12 +461,14 @@ After `do dev`, with a table that has many label rows, so that its description t
 4. Choose the table and click Submit straight away: the load runs when the description has been read, and the dialog then shows the description.
 5. Choose the table, then another table while the first is being described: the dialog should end with the description and columns of the second. Do the same with another schema and another database.
 
+On 23 Dec 2026 the maintainer tried two of these with a split table that has many label rows. Of 1, OK straight away: the dialog closed, the command ran after a wait, and no error message appeared. Of 5, changing between tables before the description appeared: the maintainer's message is read as reporting no error; it did not say which table the dialog described in the end. The lists filled (3), since tables were chosen from them. Cancel, the close icon, 2, 4, and another schema or database in 5 have not been reported.
+
 ### Steps
 
 | # | Step | Who | State |
 |---|---|---|---|
 | 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
-| 2 | The run of section 14, step 2, which covers this version as well; try the dialog by hand (above) | maintainer | to do |
+| 2 | The run of section 14, step 2, which covers this version as well; try the dialog by hand (above) | maintainer | the log passed at 0c2387c; the dialog tried in part, 23 Dec 2026 |
 
 The later steps are those of section 14.
 
@@ -499,14 +506,18 @@ Made by Claude, for the maintainer to confirm; the design and its reasons are in
 
 ### Checks made without Stata or SQL Server
 
-The Link and label queries were built from the lines of `src/sqldta.ado` by a script that imitates Stata's macros, and they and `tests/create_fixtures.sql` parse without error in Microsoft's T-SQL parser, ScriptDom. The same queries, run in SQLite on the fixture label rows, with the sorting and applying of the ado code rewritten in Python, gave the links, labels, notes, description and counts that tests 228 and 229 expect, the same through both layouts, as test 222 requires, and the counts that the earlier tests expect of the split tables already in the fixtures. These checks are of the queries and of the expected values, not of the Stata code, which remains untested until a log passes.
+The Link and label queries were built from the lines of `src/sqldta.ado` by a script that imitates Stata's macros, and they and `tests/create_fixtures.sql` parse without error in Microsoft's T-SQL parser, ScriptDom. The same queries, run in SQLite on the fixture label rows, with the sorting and applying of the ado code rewritten in Python, gave the links, labels, notes, description and counts that tests 228 and 229 expect, the same through both layouts, as test 222 requires, and the counts that the earlier tests expect of the split tables already in the fixtures. These checks are of the queries and of the expected values, not of the Stata code, which the log below tested.
 
 ### Steps
 
 | # | Step | Who | State |
 |---|---|---|---|
 | 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
-| 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 5); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | to do |
-| 3 | Fix what fails, until a log passes on the head | Claude; maintainer | to do |
+| 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 5); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | done, 23 Dec 2026: the log at 0c2387c (below) |
+| 3 | Fix what fails, until a log passes on the head | Claude; maintainer | not needed |
 | 4 | Confirm the decisions above, or change them | maintainer | to do |
 | 5 | Pull request into `main`, merged with a merge commit; release | Claude; maintainer | to do |
+
+### The log
+
+- 0c2387c, 23 Dec 2026, through ODBC Driver 13 as the template: the branch and commit lines matched; fixtures version 5; 228 passed and 0 failed. Without a dialog, every action of the helper ended with r(0) and no message (test 227). The five tables gave the links, variables, labels and description expected (tests 228 and 229). `sqlrand()` on a very wide split table is still not tried (section 6).
