@@ -14,8 +14,8 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.2.0: backward support for a predecessor's label table, `SQLDTA_LABELFALLBACK`, and `examples/data_properties_view.sql`; fixtures version 3. Its log at 7992273 showed 224 passed and 0 failed, through ODBC Driver 13 as the template, after the log at 600d792 had shown two faults of the tests. Merged in pull request #3; the tag v1.2.0 is on 7ea85f0 (section 10).
 - sqldta 1.3.0: DatasetDescription rows, `r(description)` and the dialog's description; fixtures version 4. Its log at 517b842 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #4; the tag v1.3.0 is on 32a11bf (section 11).
 - sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
-- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
-- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. No pull request yet (section 14).
+- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`, pull request #6: the dialog closed, or another choice made in it, while a table is described. Covered by the log of 1.4.0, and tried by hand in part (section 13).
+- sqldta 1.4.0, the commit after it on the same branch: an order for linked tables, and which table's label rows apply in a split table; fixtures version 5. Its log at 0c2387c showed 228 passed and 0 failed, through ODBC Driver 13 as the template. In pull request #6 with 1.3.2, to be merged and released as v1.4.0 (section 14).
 
 ## 2. The archive
 
@@ -251,7 +251,6 @@ The fixtures of the earlier design were dropped from the databases that held the
 - Whether `_sqldta_odbc` should also put `clear` and the connection before `exec()`; sqldta's own clearing of the target frame already avoids the error (test 168), so this is not needed for correctness.
 - Whether the description in the dialog is fast enough on tables with many label rows. On 23 Dec 2026 the maintainer reported that a load started with OK or Submit begins only once the description has been read, which is noticeable for such a table (section 13). Where the time goes has not been measured. To find out, for one such table, after `set rmsg on`: `sqldta if 0, database(MyDatabase) dataset(dbo.MyTable) frame(t) clear` with `labels(none)`, with `labels(varnotes)` and with every label type. Notes are applied one at a time by a loop of Stata commands, which could move to Mata; and the description could make fewer connections, for example by not running sqldta itself.
 - Whether `sqlrand()` works on a split table of very many columns. `ORDER BY NEWID()` sorts the joined rows, which can be longer than 8,060 bytes although each table's are not (section 4.3). Not tried. If it stops with error 8618, the sample could be drawn from the main table's rows before the join.
-- Whether the dialog should show the description of every table of a split table that has one. It shows the main table's, or the first linked table's when the main table has none (section 14).
 - An optional GitHub Actions check on pull requests that fails when a commit's author or committer address is not one of the allowed noreply addresses, or when a file contains a term from a list kept as a repository secret, printing only file names and line numbers.
 
 ## 7. Tests
@@ -489,12 +488,12 @@ With the report of section 13, on 23 Dec 2026, the maintainer raised two things 
 
 ### Decisions
 
-Made by Claude, for the maintainer to confirm; the design and its reasons are in CLAUDE.md, under Split tables and Labels.
+Made by Claude, and accepted by the maintainer on 23 Dec 2026, who asked for the pull request after being told that the dialog would show only the main table's description when both tables have one, unless both were wanted; the design and its reasons are in CLAUDE.md, under Split tables and Labels.
 
 - The PropertyCode of a Link row gives the order, as a number. Without numbers the order is as it was.
 - The first table that has a row for a thing gives it: the main table, then the linked tables in order. Notes are applied table by table in that order.
 - The description is the main table's; if it has none, the first linked table's that has one, which the dialog introduces with that table's name. `r(desctable)` names the table.
-- This is a commit of its own, after that of 1.3.2, so that 1.3.2 can be released without it.
+- This is a commit of its own, after that of 1.3.2, so that 1.3.2 could have been released without it; the two are released together.
 
 ### What changed
 
@@ -515,8 +514,8 @@ The Link and label queries were built from the lines of `src/sqldta.ado` by a sc
 | 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
 | 2 | Pull; run `tests/create_fixtures.sql` in SSMS (fixtures version 5); run `tests/test_sqldta.do` in a new Stata window; upload the log | maintainer | done, 23 Dec 2026: the log at 0c2387c (below) |
 | 3 | Fix what fails, until a log passes on the head | Claude; maintainer | not needed |
-| 4 | Confirm the decisions above, or change them | maintainer | to do |
-| 5 | Pull request into `main`, merged with a merge commit; release | Claude; maintainer | to do |
+| 4 | Confirm the decisions above, or change them | maintainer | done, 23 Dec 2026 |
+| 5 | Pull request into `main`, merged with a merge commit; release v1.4.0 | Claude; maintainer | pull request #6 opened 23 Dec 2026; to be merged and released |
 
 ### The log
 
