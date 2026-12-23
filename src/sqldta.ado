@@ -1,4 +1,4 @@
-*! version 1.4.0 23dec2026
+*! version 1.4.1 23dec2026
 program define sqldta, rclass
 	version 16
 
@@ -1360,9 +1360,12 @@ end
 * table with many value-label rows). _sqldta_lblprep, in Mata,
 * matches each row to its variable through an associative array and sets,
 * with one st_vlmodify() for each variable, the value labels of the
-* ValueLabel rows that label define is sure to accept; every other row is
-* applied here, in its order, with the commands that sqldta has always used,
-* so that what is applied, skipped and counted does not change.
+* ValueLabel rows that label define is sure to accept, and it sets every note;
+* every other row is applied here, in its order, with the commands that sqldta
+* has always used, so that what is applied, skipped and counted does not
+* change. Before 1.4.1 the notes were applied here too, with several commands
+* for each, which a table with many notes paid for twice when it was loaded
+* from the dialog: in its description, and in the load that waits for that.
 * Returns r(n_vallabels), r(n_varlabels), r(n_formats), r(n_varnotes),
 * r(n_dtanotes) and r(n_skipped).
 program define _sqldta_apply, rclass
@@ -1377,16 +1380,15 @@ program define _sqldta_apply, rclass
 
 	* Sets the locals _sqldta_nskip (rows skipped so far), _sqldta_vlsets (the
 	* variables whose value labels it set) with _sqldta_nopt1, _sqldta_nopt2 and
-	* so on (the ValueLabel rows of each), and _sqldta_k, the number of rows
-	* left to apply, with the type, variable, code and text of each in
-	* _sqldta_t1, _sqldta_v1, _sqldta_c1, _sqldta_x1 and so on
+	* so on (the ValueLabel rows of each), _sqldta_nvn and _sqldta_ndn (the
+	* numbers of variable notes and of dataset notes, all of which it set), and
+	* _sqldta_k, the number of rows left to apply, with the type, variable, code
+	* and text of each in _sqldta_t1, _sqldta_v1, _sqldta_c1, _sqldta_x1 and so on
 	frame `lbl': mata: _sqldta_lblprep("`target'", st_local("vars"), st_local("lvars"), ///
 		st_local("strvars"), st_local("allcols"))
 
 	local n_varlabels 0
 	local n_formats 0
-	local n_varnotes 0
-	local n_dtanotes 0
 	local n_skipped = `_sqldta_nskip'
 	local vlsets `_sqldta_vlsets'
 	local m 0
@@ -1438,25 +1440,6 @@ program define _sqldta_apply, rclass
 			capture frame `target': label data `"`macval(text)'"'
 			if _rc local ++n_skipped
 		}
-		else {
-			* VariableNote and DatasetNote rows are written as the
-			* characteristics notes itself uses: the count in [note0] and the
-			* text in [note1], [note2] and so on. The notes command turns a
-			* standalone TS into a time stamp and fails on some text that
-			* contains backquotes.
-			frame `target': local nn : char `v'[note0]
-			if `"`nn'"' == "" local nn 0
-			local ++nn
-			capture frame `target': mata: st_global("`v'[note`nn']", st_local("_sqldta_x`j'"))
-			if _rc {
-				local ++n_skipped
-			}
-			else {
-				frame `target': char `v'[note0] `nn'
-				if "`v'" == "_dta" local ++n_dtanotes
-				else local ++n_varnotes
-			}
-		}
 	}
 
 	* Attach each value-label set once; a set that cannot be attached is
@@ -1476,8 +1459,8 @@ program define _sqldta_apply, rclass
 	return scalar n_vallabels = `n_vallabels'
 	return scalar n_varlabels = `n_varlabels'
 	return scalar n_formats = `n_formats'
-	return scalar n_varnotes = `n_varnotes'
-	return scalar n_dtanotes = `n_dtanotes'
+	return scalar n_varnotes = `_sqldta_nvn'
+	return scalar n_dtanotes = `_sqldta_ndn'
 	return scalar n_skipped = `n_skipped'
 end
 
@@ -1563,30 +1546,43 @@ void _sqldta_desc(string scalar isdesc)
 // table in lower case). The types Format and DataLabel, the names in sqldta
 // 1.0.0, are read as VariableFormat and DatasetLabel. As in the earlier loop:
 // dataset notes and the data label go to _dta; a row whose ColumnName is
-// empty or names no column counts as skipped, and one for a column not loaded is passed over; a ValueLabel row
-// for a string variable is passed over, and one whose PropertyCode is not a
-// whole number counts as skipped; a row of another type counts as skipped. The
-// ValueLabel rows that label define is sure to accept, with a code within the
+// empty or names no column counts as skipped, and one for a column not loaded
+// is passed over; a ValueLabel row for a string variable is passed over, and
+// one whose PropertyCode is not a whole number counts as skipped; a row of
+// another type counts as skipped.
+//
+// The ValueLabel rows that label define is sure to accept are set with one
+// st_vlmodify() for each variable, the later of two rows with the same code
+// winning, as with label define, modify. They are those with a code within the
 // range of a long, -2,147,483,647 to 2,147,483,620 (the codes above it are
-// those of the missing values of a long, and the test log of archive 717d9c3 showed
-// st_vlmodify() accepting 2,147,483,647 without the label being found under
-// that code), and text of at most 32,000 bytes that holds no line break, no double quote
-// followed by a single quote and no backquote followed by a double quote
-// (either of which would upset the compound quotes of the command), are set
-// with one st_vlmodify() for each variable, the later of two rows with the
-// same code winning, as with label define, modify. Every other row is left in
-// locals for _sqldta_apply to run the earlier commands on, so that label
-// define decides on codes outside the range of a long. Those commands run
-// after st_vlmodify(), so a row that follows one of them for the same variable
-// and code is left to them as well.
+// those of the missing values of a long, and the test log of archive 717d9c3
+// showed st_vlmodify() accepting 2,147,483,647 without the label being found
+// under that code), and text of at most 32,000 bytes that holds no line break,
+// no double quote followed by a single quote and no backquote followed by a
+// double quote (either of which would upset the compound quotes of the
+// command).
+//
+// Every note is set here, as the characteristics that the notes command itself
+// uses, in the order of the rows: the text in [note1], [note2] and so on, and
+// the count in [note0]. The notes command is not used, because it turns a
+// standalone TS into a time stamp and fails on some text that contains
+// backquotes. st_global() cuts a text longer than the 67,784 bytes that a
+// characteristic holds, without an error; a text is cut at a binary zero
+// first, as in the macro that carried it before 1.4.1, because the manual does
+// not say what st_global() does with one.
+//
+// Every other row is left in locals for _sqldta_apply to run the earlier
+// commands on, so that label define decides on codes outside the range of a
+// long. Those commands run after st_vlmodify(), so a row that follows one of
+// them for the same variable and code is left to them as well.
 void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lvars, string scalar strvars, string scalar allcols)
 {
-	string colvector ty, vn, dc, ln, texts
+	string colvector ty, vn, dc, ln, texts, nv
 	string rowvector V, LV, SV, AC, sets
 	string matrix K
 	string scalar t, v, lv, x, cur, bad1, bad2
-	real colvector codes
-	real scalar i, j, m, n, k, nskip, code, safe
+	real colvector codes, nr
+	real scalar i, j, m, n, k, nskip, code, safe, nn, ndn
 	transmorphic scalar A, S, C, Q, N, U
 
 	ty = ustrlower(st_sdata(., "PropertyType"))
@@ -1608,10 +1604,14 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 
 	// Q holds the text of each (variable, code) and N the ValueLabel rows of
 	// each variable that are set here; U holds each (variable, code) left to
-	// label define
+	// label define. nv holds the variable of each note, nr its row and nn the
+	// number of notes.
 	Q = asarray_create("string", 2)
 	N = asarray_create()
 	U = asarray_create("string", 2)
+	nv = J(n, 1, "")
+	nr = J(n, 1, .)
+	nn = 0
 	sets = J(1, 0, "")
 	bad1 = char(34) + char(39)
 	bad2 = char(96) + char(34)
@@ -1654,7 +1654,13 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 			}
 			asarray(U, (v, x), 1)
 		}
-		else if (t != "variablelabel" & t != "variableformat" & t != "datasetlabel" & t != "variablenote" & t != "datasetnote") {
+		else if (t == "variablenote" | t == "datasetnote") {
+			nn++
+			nv[nn] = v
+			nr[nn] = i
+			continue
+		}
+		else if (t != "variablelabel" & t != "variableformat" & t != "datasetlabel") {
 			nskip++
 			continue
 		}
@@ -1666,11 +1672,11 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 	}
 
 	// The value labels, one st_vlmodify() for each variable, in frame target
+	cur = st_framecurrent()
+	st_framecurrent(target)
 	K = asarray_keys(Q)
 	if (rows(K)) {
 		K = sort(K, (1, 2))
-		cur = st_framecurrent()
-		st_framecurrent(target)
 		i = 1
 		while (i <= rows(K)) {
 			j = i
@@ -1684,14 +1690,37 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 			st_vlmodify(K[i, 1], codes, texts)
 			i = j + 1
 		}
-		st_framecurrent(cur)
 	}
+
+	// The notes, for each run of rows of the same variable; the numbers go on
+	// from the notes that the variable already has
+	ndn = 0
+	i = 1
+	while (i <= nn) {
+		v = nv[i]
+		m = strtoreal(st_global(v + "[note0]"))
+		if (m >= .) m = 0
+		while (i <= nn) {
+			if (nv[i] != v) break
+			x = ln[nr[i]]
+			j = strpos(x, char(0))
+			if (j) x = substr(x, 1, j - 1)
+			m++
+			st_global(v + "[note" + strofreal(m) + "]", x)
+			if (v == "_dta") ndn++
+			i++
+		}
+		st_global(v + "[note0]", strofreal(m))
+	}
+	st_framecurrent(cur)
 
 	for (m = 1; m <= cols(sets); m++) {
 		st_local("_sqldta_nopt" + strofreal(m), strofreal(asarray(N, sets[m])))
 	}
 	st_local("_sqldta_vlsets", invtokens(sets))
 	st_local("_sqldta_nskip", strofreal(nskip))
+	st_local("_sqldta_nvn", strofreal(nn - ndn))
+	st_local("_sqldta_ndn", strofreal(ndn))
 	st_local("_sqldta_k", strofreal(k))
 }
 
