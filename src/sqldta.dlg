@@ -1,6 +1,6 @@
 /*
-*! version 1.3.1 29oct2026
-*! sqldta.dlg: dialog for sqldta 1.3.1; its helper is sqldta_dlg.ado
+*! version 1.3.2 23dec2026
+*! sqldta.dlg: dialog for sqldta 1.3.2; its helper is sqldta_dlg.ado
 *! Builds: sqldta [if], database() dataset([schema.]table) [server() frame() clear
 *!   labels() labeltable() sqlselect() sqlwhere() sqlrand() lowercase nodecformat
 *!   unicode()]
@@ -17,8 +17,10 @@
   before the controls exist (PREINIT); every later change is made by the
   helper, which is queued with stata hidden queue so that the dialog stays
   responsive while a server answers. The handlers do nothing while the
-  property isLoading is true, which the helper sets while it changes the
-  controls.
+  property isLoading is true, which the helper sets while it runs, so that
+  the changes it makes to the controls do not start it again. The helper
+  itself acts on a table, schema, database or server chosen while it
+  describes a table, and stops without a message once the dialog is closed.
 
   The list of tables starts with the entry "(none chosen)", which the helper
   selects when the dialog opens and whenever no table is chosen, because a

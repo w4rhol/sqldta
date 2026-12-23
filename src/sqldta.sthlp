@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 1.3.1 29oct2026}{...}
+{* *! version 1.3.2 23dec2026}{...}
 {vieweralsosee "[D] odbc" "help odbc"}{...}
 {vieweralsosee "[D] frames" "help frames"}{...}
 {vieweralsosee "[D] label" "help label"}{...}
@@ -954,6 +954,12 @@ description is read from the label table given on the {bf:Import} tab, or
 the default label table; after changing it, click {bf:Refresh lists}. Names
 that contain a double quote, a backquote, {cmd:$}, a backslash or a dot are
 not listed; such tables can still be loaded by typing the command.
+
+{pstd}
+The description of a table with many label rows can take some time to read.
+{bf:OK} and {bf:Submit} can be clicked meanwhile, and the table is loaded once
+the description has been read. Another table, schema, database or server can
+be chosen meanwhile too, and is then shown in place of the first.
 
 {pstd}
 The {bf:Import} tab also has, in the group {bf:Frame}, the frame to load into,

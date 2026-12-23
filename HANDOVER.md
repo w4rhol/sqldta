@@ -13,7 +13,8 @@ The repository is public, so this file follows hard constraints 3 and 6 of CLAUD
 - sqldta 1.1.0 renames the PropertyTypes Format and DataLabel to VariableFormat and DatasetLabel, and reads the old names as well; fixtures version 2. Its log at cc123bb, whose code is that of 27884a5, showed 220 passed and 0 failed, through ODBC Driver 13 as the template; the shorter note of a fallback driver, written after it, is untested. Merged in pull request #2; the tag v1.1.0 is on 63e7f14 (section 9).
 - sqldta 1.2.0: backward support for a predecessor's label table, `SQLDTA_LABELFALLBACK`, and `examples/data_properties_view.sql`; fixtures version 3. Its log at 7992273 showed 224 passed and 0 failed, through ODBC Driver 13 as the template, after the log at 600d792 had shown two faults of the tests. Merged in pull request #3; the tag v1.2.0 is on 7ea85f0 (section 10).
 - sqldta 1.3.0: DatasetDescription rows, `r(description)` and the dialog's description; fixtures version 4. Its log at 517b842 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #4; the tag v1.3.0 is on 32a11bf (section 11).
-- sqldta 1.3.1, on the branch `claude/quirky-brown-w7d5xx` restarted from `main` at 32a11bf: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026; pull request #5. Its log at 7be9f62 showed 225 passed and 0 failed (section 12).
+- sqldta 1.3.1: the third pass over the dialog's layout, approved by the maintainer on 29 Oct 2026. Its log at 7be9f62 showed 225 passed and 0 failed, through ODBC Driver 13 as the template. Merged in pull request #5; the tag v1.3.1 is on 3ad3b3e (section 12).
+- sqldta 1.3.2, on the branch `claude/amazing-darwin-ewra6v`: the dialog closed, or another choice made in it, while a table is described. No log yet, so it is untested (section 13).
 
 ## 2. The archive
 
@@ -104,6 +105,8 @@ Each item gives its evidence. "Log" means a test log run by the maintainer; a co
     - `stata hidden` runs a command at once during initialisation only with `SYNCHRONOUS_ONLY`; `stata hidden queue` runs it when Stata is idle. In a SCRIPT, `control.withvalue other.member "@"` calls a member of another control with the first control's value in place of `@`.
     - A LISTBOX's default selection is its `default()` item, or the first item; within a session a dialog remembers the item chosen in a list box, unless `nomemory` is given, so a list box with items always has one selected. In a PROGRAM, `control.iseq("text")` and `control.isdefault()` test a control's value; Stata 16's manual lists both. A LISTBOX's `ondblclick()` selects the item before its action runs.
     - A text in the .dlg file that begins with literal, char, global or class, or with c(, r(, e( or s(, is read as the source of a value, in `tooltip()` too (CLAUDE.md, Dialog).
+    - A dialog's LISTs are gone once it is closed: ``display "[`.sqldta_dlg.ls_column.objtype']"`` showed `[array]` with the dialog open and `[]` after it was closed, and changing a LIST after that stops with "not an array", r(4020) (the maintainer's checks, 23 Dec 2026). OK and Cancel close a dialog, and Submit does not. A command that the dialog runs waits until a command queued before it has ended.
+    - A quoted class reference that causes an error, such as `` `.sqldta_dlg.ls_column.objtype' `` with no dialog, substitutes nothing and shows no message; `.arrnels` of an object that is not an array is such an error (class programming manual, Stata 16).
 11. Value-label codes (logs of archive 717d9c3 and 0898c5a): `label define` accepts -2,147,483,647 and 2,147,483,620, the ends of the range of a long, and refuses 2,147,483,647 with r(198) and 99,999,999,999. Mata's `st_vlmodify()` took 2,147,483,647 without an error, but the label was not found under that code afterwards. sqldta sets with `st_vlmodify()` only codes from `c(minlong)` to `c(maxlong)` and leaves others to `label define`.
 12. `dir "folder/s"` lists the entry of the folder `s` itself, and not the files in it; `dir "folder/s/*"` lists them.
 13. `net install` with an `F` line puts the file in the letter subfolder of its first letter, and a name that begins with an underscore goes to `_`; `findfile` searches the letter subfolders of each folder on the ado-path; `ado update` leaves a renamed copy of an installed file alone and puts the original back; `ado uninstall` removes the package's files, says nothing about one that is missing, and leaves a renamed copy (local runs at archive 37e355f).
@@ -239,12 +242,12 @@ The fixtures of the earlier design were dropped from the databases that held the
 - Since 23 Oct 2026 the maintainer's Stata cannot find ODBC Driver 18, does not connect through Driver 17 either, and connects through Driver 13 (section 9). When Driver 18 is available again, run the tests through it, so that 1.1.0 has a log through Driver 18 as well.
 - Whether to add a Char type for other characteristics, with the name in PropertyCode and the value in PropertyText.
 - Whether `_sqldta_odbc` should also put `clear` and the connection before `exec()`; sqldta's own clearing of the target frame already avoids the error (test 168), so this is not needed for correctness.
-- Whether the description in the dialog is fast enough on tables with many label rows; it could make fewer connections, for example by not running sqldta itself.
+- Whether the description in the dialog is fast enough on tables with many label rows. On 23 Dec 2026 the maintainer reported that a load started with OK or Submit begins only once the description has been read, which is noticeable for such a table (section 13). Where the time goes has not been measured. To find out, for one such table, after `set rmsg on`: `sqldta if 0, database(MyDatabase) dataset(dbo.MyTable) frame(t) clear` with `labels(none)`, with `labels(varnotes)` and with every label type. Notes are applied one at a time by a loop of Stata commands, which could move to Mata; and the description could make fewer connections, for example by not running sqldta itself.
 - An optional GitHub Actions check on pull requests that fails when a commit's author or committer address is not one of the allowed noreply addresses, or when a file contains a term from a list kept as a repository secret, printing only file names and line numbers.
 
 ## 7. Tests
 
-`tests/test_sqldta.do` has 225 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
+`tests/test_sqldta.do` has 226 tests, each under `capture noisily`, and ends with `SQLDTA TESTS: <n> passed, <m> failed`. Every object it reads is made by `tests/create_fixtures.sql` in `_sqldtaTesting`. Test numbers match those of the archive's logs; 203 and 210 are not used.
 
 | Tests | Cover |
 |---|---|
@@ -267,9 +270,10 @@ The fixtures of the earlier design were dropped from the databases that held the
 | 212 to 221 | the README's examples of `sqlwhere()` and the `if` qualifier on `sqldta_test_adm`, for January 2023, each compared with its Stata equivalent; a subquery and a sample of 10 |
 | 222 to 225 | `SQLDTA_LABELFALLBACK` with `sqldta_test_oldlabels`: the same labels as through the fixture label table, read only when the label table is not found, by name in any schema, from the settings file, a fallback not found or of another layout, and the dialog's description |
 | 226 | `r(description)` through the fixture label table and the fallback, not counted as skipped, empty with `labels(none)` or without a row of PropertyCode 1; the dialog's text then |
-| 227 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
+| 227 | the helper's actions with no dialog open end without an error |
+| 228 | `clear mata`; it stays last, because it clears the test file's own Mata functions |
 
-Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 227, the data-type tables and the known table are loaded into frames and left there for inspection.
+Before test 204, the type report shows the server's version, compatibility level and collation and how each column of the data-type tables arrives, and the clear report shows `odbc load` with `clear` after a long query; neither is counted. After test 228, the data-type tables and the known table are loaded into frames and left there for inspection.
 
 ## 8. History of test logs
 
@@ -411,8 +415,45 @@ On 29 Oct 2026 the maintainer asked for a neater dialog, with a screenshot of th
 | 2 | Pull; in Stata, `do dev`, then `db sqldta`: look at both tabs, choose a table, a column, and copy the command with a label table typed | maintainer | done, 29 Oct 2026: the maintainer was happy with the layout |
 | 3 | Adjust the positions and the cut points | Claude; maintainer | not needed |
 | 4 | Run `tests/test_sqldta.do` on the head (test 200 checks the dialog's texts); upload the log | maintainer | done: the log at 7be9f62 (below) |
-| 5 | Pull request into `main`, merged with a merge commit; release v1.3.1 | Claude; maintainer | pull request #5 opened 29 Oct 2026; to be merged after step 4 |
+| 5 | Pull request into `main`, merged with a merge commit; release v1.3.1 | Claude; maintainer | done, 29 Oct 2026: merged in pull request #5, 3ad3b3e; the tag v1.3.1 is on it |
 
 ### The log
 
 - 7be9f62, 29 Oct 2026, through ODBC Driver 13 as the template: the branch line matched; fixtures version 4; 225 passed and 0 failed, test 200 among them, on the new dialog file. The head of pull request #5 was 4deb92f, which changes only CLAUDE.md and HANDOVER.md, so the code tested is the head's. The log is about 860 lines shorter than that at 517b842 only because Stata's line width was wider, so that fewer lines were wrapped; the same tests and reports ran.
+
+## 13. Version 1.3.2: the dialog closed, or another choice made, while a table is described
+
+### The report and its cause
+
+On 23 Dec 2026 the maintainer reported that a split table with many label rows loads through the dialog, but that `not an array` and `r(4020);` appear in the Results window just before the command of the load, when OK is clicked before the description has been read. Choosing a table queues the helper, which reads the description by running `sqldta if 0` with every label type. OK closes the dialog at once, and its command waits in Stata's queue behind the helper. When the description had been read, the helper went to fill the list of columns of a dialog that no longer existed, and stopped with that error; the load then ran as it should. Nothing was wrong with the load, or with the linked table; a table with few label rows is described so quickly that the dialog is seldom closed in time.
+
+The maintainer's checks the same day agree: Submit, which leaves the dialog open, does not give the message, and OK does; the load begins only when the description has been read; and the dialog's LIST of columns is an array while the dialog is open and nothing once it is closed (section 4.1, item 10).
+
+Reading the code showed a second gap. The dialog's handlers do nothing while the helper runs, so that the helper's own changes do not start it again; a table, schema, database or server that a user chose while a description was read was therefore ignored, and the dialog showed the description and columns of the table chosen before.
+
+### Decisions
+
+The maintainer approved two changes on 23 Dec 2026: the helper stops without a message once the dialog is closed, and a choice made while a table is described is acted on when the description ends. CLAUDE.md, under Dialog, gives the design and the alternative not taken. A third, a faster description, waits for timings (section 6).
+
+### What changed
+
+`src/sqldta_dlg.ado` (`_sqldta_dlg_checkopen`, `_sqldta_dlg_changed`, the dispatcher, `_sqldta_dlg_ondescribe` and `_sqldta_dlg_setlist`), the comment at the top of `src/sqldta.dlg`, the help file's paragraphs on the dialog, the Distribution-Date (20261223), the README's version line, and `tests/test_sqldta.do` (test 227 new, `clear mata` 228). The fixtures did not change.
+
+### To try by hand
+
+After `do dev`, with a table that has many label rows, so that its description takes a while:
+
+1. Choose the table and click OK straight away; do the same with Cancel, and with the close icon. Nothing but the load should appear in the Results window.
+2. Open the dialog and click Cancel before its lists are filled.
+3. Open the dialog and choose nothing: the lists of servers, databases, schemas and tables should fill as before.
+4. Choose the table and click Submit straight away: the load runs when the description has been read, and the dialog then shows the description.
+5. Choose the table, then another table while the first is being described: the dialog should end with the description and columns of the second. Do the same with another schema and another database.
+
+### Steps
+
+| # | Step | Who | State |
+|---|---|---|---|
+| 1 | The change, pushed to `claude/amazing-darwin-ewra6v` | Claude | done |
+| 2 | Pull; run `tests/test_sqldta.do` in a new Stata window; upload the log; try the dialog by hand (above) | maintainer | to do |
+| 3 | Fix what fails, until a log passes on the head | Claude; maintainer | to do |
+| 4 | Pull request into `main`, merged with a merge commit; release | Claude; maintainer | to do |

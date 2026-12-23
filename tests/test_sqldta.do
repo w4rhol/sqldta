@@ -3727,16 +3727,32 @@ capture noisily {
 }
 t_result description `=_rc'
 
-* 227. After clear mata, sqldta either still works or asks for discard; after
+* 227. The actions that the dialog queues do nothing, and return no error,
+*      when the dialog is not open, as when it was closed before they ran.
+*      Closing it while a table is described, and choosing another table
+*      meanwhile, can only be tried by hand.
+t_reset
+capture noisily {
+	foreach a in start databases schemas tables describe column find refresh ///
+		"addall select" "addall unicode" {
+		capture noisily sqldta_dlg `a'
+		local rc = _rc
+		display as text "  sqldta_dlg `a': r(`rc')"
+		assert `rc' == 0
+	}
+}
+t_result dlg_closed `=_rc'
+
+* 228. After clear mata, sqldta either still works or asks for discard; after
 *      discard it works. This test clears the Mata functions of this file, so
 *      it must stay last.
 t_reset
 capture noisily {
 	clear mata
-	capture noisily sqldta if num == 1, `fmain' frame(t227a)
+	capture noisily sqldta if num == 1, `fmain' frame(t228a)
 	display as text "after clear mata: r(" _rc ")"
 	discard
-	sqldta if num == 1, `fmain' frame(t227b)
+	sqldta if num == 1, `fmain' frame(t228b)
 	assert r(N) == 1
 }
 t_result if_clear_mata `=_rc'
