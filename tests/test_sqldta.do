@@ -106,7 +106,7 @@ global TEST_LABELTABLE  "DataProperties"
 global TEST_FIXTABLE    "sqldta_test_labels"
 * The version of the fixtures that this file expects, which
 * tests/create_fixtures.sql writes in sqldta_test_version
-global TEST_FIXVERSION  7
+global TEST_FIXVERSION  8
 
 display as text "test database: $TEST_FIXDATABASE"
 * The driver of each log: the template names it, and the DSN's driver is the
@@ -520,6 +520,100 @@ program define t_exsubset
 	assert `isin' & `n' > 0
 end
 
+program define t_sampleof
+	* Asserts that id names each row of frame sub, and that every row of it is in
+	* frame full, with the same values in every variable (tests of sqlrand() on
+	* a split table)
+	args sub full
+	tempname part
+	frame `sub': isid id
+	frame copy `full' `part'
+	frame `part' {
+		quietly frlink 1:1 id, frame(`sub') generate(t_link)
+		quietly keep if !missing(t_link)
+		drop t_link
+		local m = _N
+	}
+	frame `sub': local n = _N
+	t_samedata `sub' `part'
+	local bad `r(bad)'
+	display as text "  rows of the sample: `n', of which `m' in the full load; variables that differ: " cond("`bad'" == "", "none", "`bad'")
+	assert `m' == `n' & "`bad'" == ""
+end
+
+program define t_longcheck
+	* Asserts that the rows of frame f, a load of sqldta_test_longa with the two
+	* tables linked to it, have the values that tests/create_fixtures.sql gives
+	* them (tests 235 and 236). Shows first how the char(3700) columns arrived.
+	args f
+	frame `f' {
+		display as text "  a00, b00 and c00 arrived as `: type a00', `: type b00' and `: type c00', with " ///
+			strlen(a00[1]) ", " strlen(b00[1]) " and " strlen(c00[1]) " bytes in the first row"
+		isid id
+		assert inrange(id, 1, 500)
+		foreach t in a b c {
+			assert `t'00 == substr(string(id) + 3700 * "`t'", 1, 3700)
+			forvalues i = 1/40 {
+				local v = "`t'" + string(`i', "%02.0f")
+				assert `v' == substr("`v'-" + string(id) + 10 * ".", 1, 10)
+			}
+		}
+	}
+end
+
+program define t_longtest
+	* Tests 235 and 236: random samples of the 500 rows of sqldta_test_longa of
+	* schema s, with the two tables linked to it. The values of each row must be
+	* those of the fixtures, two samples of 5 must differ, and a filter on a
+	* column of the third table, which the 111 ids that begin with 4 meet, must
+	* hold. Then, shown only, a full load, without and with that filter.
+	args s
+	local flong server("$TEST_SERVER") database("$TEST_FIXDATABASE") dataset(`s'.sqldta_test_longa) ///
+		labeltable($TEST_FIXSCHEMA.sqldta_test_morelabels)
+	forvalues i = 92/96 {
+		timer clear `i'
+	}
+	timer on 92
+	sqldta, `flong' sqlrand(5) frame(t_la)
+	timer off 92
+	assert r(N) == 5 & r(k) == 124
+	assert "`r(links)'" == "`s'.sqldta_test_longb `s'.sqldta_test_longc"
+	t_longcheck t_la
+	sqldta, `flong' sqlrand(5) frame(t_lb)
+	assert r(N) == 5
+	t_longcheck t_lb
+	frame t_la: mata: t_A = t_keys("")
+	frame t_lb: mata: t_B = t_keys("")
+	mata: st_numscalar("t_ok", t_A != t_B)
+	assert scalar(t_ok) == 1
+	timer on 93
+	sqldta, `flong' sqlrand(400) frame(t_lc)
+	timer off 93
+	assert r(N) == 400 & r(k) == 124
+	t_longcheck t_lc
+	timer on 94
+	sqldta if substr(c01, 5, 1) == "4", `flong' sqlrand(400) frame(t_ld)
+	timer off 94
+	assert r(N) == 111 & r(k) == 124
+	frame t_ld: assert substr(string(id), 1, 1) == "4"
+	t_longcheck t_ld
+	quietly timer list
+	display as text "  seconds: a sample of 5 rows of 500 " %6.2f r(t92) ", of 400 " %6.2f r(t93) ///
+		", of the 111 that meet a filter " %6.2f r(t94)
+
+	display as text "(what follows is shown only; a failure here does not fail the test)"
+	timer on 95
+	capture noisily sqldta, `flong' frame(t_le)
+	timer off 95
+	local rc1 = _rc
+	timer on 96
+	capture noisily sqldta if substr(c01, 5, 1) == "4", `flong' frame(t_lf)
+	timer off 96
+	local rc2 = _rc
+	quietly timer list
+	display as text "  a full load of the three tables: r(`rc1'), " %6.2f r(t95) " seconds; with the filter: r(`rc2'), " %6.2f r(t96) " seconds"
+end
+
 program define t_noteloop, rclass
 	* Applies the note rows of frame from, in their order, to frame to, with
 	* the commands that sqldta used before 1.4.1, one row at a time, for
@@ -854,6 +948,37 @@ real scalar t_labelcheck(string colvector vn, string colvector x)
 			printf("{txt}  %s: %g bytes: %s\n", v, strlen(st_varlabel(j)), st_varlabel(j))
 			printf("{txt}  stored as %g bytes: %s\n", strlen(want), want)
 		}
+	}
+	return(n)
+}
+
+// The number of codes 1, 2 and so on of the value label vl, one for each
+// element of x, whose text is not that element. The labels are read with
+// st_vlmap() and with st_vlload(), and one counts if neither gives the text.
+// Shows each code for which either does not, with who, the name of what set the
+// label, and up to 60 characters of the text given and of the two read
+// (test 233).
+real scalar t_vldiff(string scalar vl, string colvector x, string scalar who)
+{
+	real colvector codes
+	string colvector y, z, texts
+	real scalar i, n
+
+	y = st_vlmap(vl, (1::rows(x)))
+	codes = J(0, 1, .)
+	texts = J(0, 1, "")
+	st_vlload(vl, codes, texts)
+	z = J(rows(x), 1, "")
+	for (i = 1; i <= rows(codes); i++) {
+		if (codes[i] >= 1 & codes[i] <= rows(x)) z[codes[i]] = texts[i]
+	}
+	n = 0
+	for (i = 1; i <= rows(x); i++) {
+		if (y[i] == x[i] & z[i] == x[i]) continue
+		if (y[i] != x[i] & z[i] != x[i]) n++
+		printf("{txt}  %s, code %g: given %g bytes, |%s|\n", who, i, strlen(x[i]), usubstr(x[i], 1, 60))
+		printf("{txt}    st_vlmap() gives %g bytes, |%s|\n", strlen(y[i]), usubstr(y[i], 1, 60))
+		printf("{txt}    st_vlload() gives %g bytes, |%s|\n", strlen(z[i]), usubstr(z[i], 1, 60))
 	}
 	return(n)
 }
@@ -1596,11 +1721,34 @@ capture noisily {
 }
 t_result link_select `=_rc'
 
-* 38. Links with sqlrand(): a sample of the joined table
+* 38. Links with sqlrand(): a sample of the joined table. It is drawn before the
+*     linked tables are joined to it, by the key alone, which names each row of
+*     the main table, so the rows must still be rows of the full load; a sample
+*     of more rows than there are is the full load, and with a filter on a
+*     column of a linked table every row of the sample meets it.
 t_reset
 capture noisily {
+	sqldta, `fmain' frame(t38full)
 	sqldta, `fmain' sqlrand(3) frame(t38)
 	assert r(N) == 3 & r(k) == 11
+	display as text `"  `r(sql)'"'
+	assert strpos(`"`r(sql)'"', "(SELECT TOP (3) [id] FROM") > 0
+	t_sampleof t38 t38full
+	sqldta, `fmain' sqlrand(100) frame(t38all)
+	assert r(N) == 8 & r(k) == 11
+	t_samedata t38all t38full
+	assert "`r(bad)'" == ""
+	sqldta if extra3 > 1004, `fmain' sqlrand(3) frame(t38if)
+	assert r(N) == 3
+	frame t38if: assert extra3 > 1004
+	t_sampleof t38if t38full
+	sqldta if extra3 > 1004, `fmain' sqlrand(100) frame(t38ifall) sqlwhere(id < 8)
+	assert r(N) == 3
+	frame t38ifall: assert inrange(id, 5, 7)
+	t_sampleof t38ifall t38full
+	sqldta, `fmain' sqlrand(2) sqlselect(extra3 num) frame(t38sel)
+	assert r(N) == 2 & r(k) == 2
+	frame t38sel: confirm variable extra3 num, exact
 }
 t_result link_rand `=_rc'
 
@@ -4118,10 +4266,12 @@ t_result link_first_table `=_rc'
 *      the commands that sqldta used before 1.4.1. The notes follow the number
 *      in PropertyCode, and an empty text is not read. A text longer than a
 *      note can hold, c(charlen) bytes, is cut to that, or before it if the
-*      cut would fall inside a character; before 1.4.1 nothing of it was kept
-*      (test log of 76a8f6f). A text that holds a binary zero does not stop
-*      the next one. The log shows c(charlen), what a characteristic keeps of
-*      a text one byte longer, the bytes of each note of na, and the times.
+*      cut would fall inside a character, which it would in one of the two
+*      long texts of two-byte characters, whether c(charlen) is odd or even;
+*      before 1.4.1 nothing of such a text was kept (test log of 76a8f6f). A
+*      text that holds a binary zero does not stop the next one. The log shows
+*      c(charlen), what a characteristic keeps of a text one byte longer, the
+*      bytes of each note of na, and the times.
 t_reset
 capture noisily {
 	local fnotes `fdb' dataset(`fs'.sqldta_test_notes) labeltable(`fs'.sqldta_test_notelabels)
@@ -4146,15 +4296,18 @@ capture noisily {
 	* DatasetNote sorts before VariableNote
 	sqldta, `fdb' dataset(`fs'.sqldta_test_notelabels) frame(t230r) `nolab'
 	frame t230r {
-		assert _N == 10115
+		assert _N == 10116
 		quietly drop if PropertyText == ""
 		generate double code = real(PropertyCode)
 		sort PropertyType ColumnName code
-		* The two texts that are too long, cut by hand to what a note can hold:
-		* the first is in ASCII, and the second is x and characters of two bytes
+		* The three texts that are too long, cut by hand to what a note can hold:
+		* the first is in ASCII, the second is x and characters of two bytes, and
+		* the third is characters of two bytes alone
 		local chars9 = 1 + floor((c(charlen) - 1) / 2)
+		local chars10 = floor(c(charlen) / 2)
 		quietly replace PropertyText = usubstr(PropertyText, 1, c(charlen)) if ColumnName == "na" & code == 8
 		quietly replace PropertyText = usubstr(PropertyText, 1, `chars9') if ColumnName == "na" & code == 9
+		quietly replace PropertyText = usubstr(PropertyText, 1, `chars10') if ColumnName == "na" & code == 10
 	}
 	timer on 96
 	t_noteloop t230r t230n
@@ -4163,7 +4316,7 @@ capture noisily {
 	quietly timer list
 	display as text "  variable notes, dataset notes and rows skipped: `got'; one row at a time: `want'"
 	display as text "  seconds: labels(none) " %6.2f r(t94) ", with the notes " %6.2f r(t95) "; the notes alone, one row at a time " %6.2f r(t96)
-	assert "`got'" == "applied 10013 100 1"
+	assert "`got'" == "applied 10014 100 1"
 	assert "`want'" == "`got'"
 	frame t230a: mata: st_local("la", t_notelens("na"))
 	frame t230n: mata: st_local("lb", t_notelens("na"))
@@ -4186,8 +4339,8 @@ capture noisily {
 			assert "`: char `v'[note10]'" == "Note 10 of 100 on `v'"
 			assert "`: char `v'[note100]'" == "Note 100 of 100 on `v'"
 		}
-		assert `"`na[note0]'"' == "10"
-		assert `"`na[note10]'"' == "The last note on na, with TS as a word"
+		assert `"`na[note0]'"' == "11"
+		assert `"`na[note11]'"' == "The last note on na, with TS as a word"
 		mata: st_numscalar("t_ok", st_global("na[note1]") == "He said " + char(34) + "it" + char(39) + "s" + char(34) + " " + char(96) + "x" + char(39) + " and " + char(36) + "y, " + char(36) + "{HOME} and " + char(96) + "name" + char(39))
 		assert scalar(t_ok) == 1
 		mata: st_numscalar("t_ok", st_global("na[note7]") == 500 * "0123456789")
@@ -4198,8 +4351,12 @@ capture noisily {
 		assert scalar(t_ok) == 1 & scalar(t_len) == c(charlen)
 		mata: st_numscalar("t_len", strlen(st_global("na[note9]")))
 		mata: st_numscalar("t_ok", ustrlen(st_global("na[note9]")) == `chars9' & ustrinvalidcnt(st_global("na[note9]")) == 0)
-		display as text "  bytes kept of a text of 80,001 in characters of two bytes: " %12.0fc scalar(t_len)
+		display as text "  bytes kept of x and 80,000 bytes in characters of two bytes: " %12.0fc scalar(t_len)
 		assert scalar(t_ok) == 1 & scalar(t_len) == 2 * `chars9' - 1
+		mata: st_numscalar("t_len", strlen(st_global("na[note10]")))
+		mata: st_numscalar("t_ok", ustrlen(st_global("na[note10]")) == `chars10' & ustrinvalidcnt(st_global("na[note10]")) == 0)
+		display as text "  bytes kept of 80,000 bytes in characters of two bytes: " %12.0fc scalar(t_len)
+		assert scalar(t_ok) == 1 & scalar(t_len) == 2 * `chars10'
 		local n : char nz[note0]
 		local first : char nz[note1]
 		local last : char nz[note`n']
@@ -4218,16 +4375,13 @@ t_result notes_many `=_rc'
 *      quote with no compound quote open before it (x12), and adds those two
 *      characters to a text that ends in a backquote (x20; test log of
 *      ef9d92f). The length of each label is shown, in characters and bytes.
-*      Then the same texts are given to st_vlmodify(), with which sqldta sets
-*      value labels, and it keeps each as it is; that of x23 is left out,
-*      being longer than the 32,000 bytes of a value label.
 t_reset
 capture noisily {
 	local fvl `fdb' dataset(`fs'.sqldta_test_varlbl) labeltable(`fs'.sqldta_test_morelabels)
 	sqldta, `fvl' frame(t231a) labels(variables)
 	local got `r(labelstatus)' `=r(n_varlabels)' `=r(n_skipped)'
 	sqldta, `fdb' dataset(`fs'.sqldta_test_morelabels) frame(t231r) `nolab' ///
-		sqlwhere(TableName = N'sqldta_test_varlbl')
+		sqlwhere(TableName = N'sqldta_test_varlbl' AND PropertyType = N'VariableLabel')
 	frame t231r {
 		assert _N == 28
 		generate double code = real(PropertyCode)
@@ -4255,13 +4409,6 @@ capture noisily {
 		assert scalar(t_ok) == 1
 		mata: st_numscalar("t_ok", st_varlabel("x12") == "A lone " + char(34) + char(39) + " in the text")
 		assert scalar(t_ok) == 1
-
-		mata: t_VL = select(t_VL, strlen(t_VL) :<= 32000)
-		mata: st_vlmodify("t231v", (1::rows(t_VL)), t_VL)
-		mata: st_numscalar("t_k", rows(t_VL))
-		mata: st_numscalar("t_bad", sum(st_vlmap("t231v", (1::rows(t_VL))) :!= t_VL))
-		display as text "  the same texts as " scalar(t_k) " value labels; not as stored: " scalar(t_bad)
-		assert scalar(t_k) == 27 & scalar(t_bad) == 0
 	}
 }
 t_result labels_text `=_rc'
@@ -4273,8 +4420,10 @@ t_result labels_text `=_rc'
 *      tables, and the counts are right. sqlselect() with names in another
 *      case, wildcards, a name given twice, and a list that goes on over two
 *      lines and holds a tab, gives those columns in the order asked for. The
-*      times are shown, and what SQL Server says to a random sample, which
-*      sorts rows longer than the 8,060 bytes of a page.
+*      joined rows are longer than SQL Server can sort (test logs of ef9d92f
+*      and 8ffa432), so sqlrand() draws its sample before the tables are
+*      joined: the rows are rows of the full load, with a filter on a column of
+*      the second table as well. The times are shown.
 t_reset
 capture noisily {
 	local fwide `fdb' dataset(`fs'.sqldta_test_widea) labeltable(`fs'.sqldta_test_morelabels)
@@ -4319,22 +4468,162 @@ capture noisily {
 		assert scalar(t_bad) == 0
 	}
 
-	display as text "(what follows is shown only; a failure here does not fail the test)"
-	capture noisily sqldta, `fwide' frame(t232r) `nolab' sqlrand(2)
-	display as text "  sqlrand(2) on the joined table: r(" _rc ")"
+	* b0001 is 10000 * id + 1 where sqldta_test_wideb has the id, so 1 and 3.
+	* r(sql) is too long for an expression of a command, so Mata looks into it
+	timer clear 94
+	timer on 94
+	sqldta, `fwide' frame(t232r) `nolab' sqlrand(2)
+	timer off 94
+	assert r(N) == 2 & r(k) == 2001
+	mata: st_numscalar("t_ok", strpos(st_global("r(sql)"), "(SELECT TOP (2) [id] FROM") > 0)
+	assert scalar(t_ok) == 1
+	quietly timer list
+	display as text "  seconds, sqlrand(2) with labels(none): " %6.2f r(t94)
+	t_sampleof t232r t232n
+	sqldta if b0001 < 40000, `fwide' frame(t232f) `nolab' sqlrand(3)
+	assert r(N) == 2 & r(k) == 2001
+	frame t232f: assert b0001 == 10000 * id + 1
+	t_sampleof t232f t232n
+	sqldta, `fwide' frame(t232g) `nolab' sqlrand(1) sqlwhere(b0003 = 'b0003-3')
+	assert r(N) == 1
+	frame t232g: assert id == 3
+	t_sampleof t232g t232n
 }
 t_result wide_split `=_rc'
 
-* 233. After clear mata, sqldta either still works or asks for discard; after
+* 233. Value labels of the texts of test 231 (fixture sqldta_test_varlbl). Codes
+*      1 to 26 of xv have every text but that of x23, and each label is the text
+*      as it is stored, up to a binary zero if it holds one. Code 1 of xw has
+*      the text of x23, of 40,000 characters, which is longer than the 32,000
+*      bytes of a value label: label define decides it, and either refuses it,
+*      and the row is counted as skipped, or keeps the start of it; the plain
+*      label of code 2 is set all the same. sqldta sets value labels with
+*      st_vlmodify(), which reports nothing, and one of these texts was not
+*      read back as it was given (test log of 8ffa432), so sqldta reads each
+*      back and gives those that are not there to label define. Then, shown only, the texts that each
+*      of the two does not keep when it is used by itself, and how many labels
+*      label list finds in each set.
+t_reset
+capture noisily {
+	sqldta, `fdb' dataset(`fs'.sqldta_test_varlbl) labeltable(`fs'.sqldta_test_morelabels) ///
+		frame(t233a) labels(values)
+	local got `r(labelstatus)' `=r(n_vallabels)'
+	local nskip = r(n_skipped)
+	sqldta, `fdb' dataset(`fs'.sqldta_test_morelabels) frame(t233r) `nolab' ///
+		sqlwhere(TableName = N'sqldta_test_varlbl' AND PropertyType = N'ValueLabel' AND ColumnName = N'xv')
+	frame t233r {
+		assert _N == 26
+		generate double code = real(PropertyCode)
+		sort code
+		assert code == _n
+		mata: t_VL = t_cutzero(st_sdata(., "PropertyText"))
+	}
+	frame t233a {
+		mata: st_numscalar("t_bad", t_vldiff("xv", t_VL, "sqldta"))
+		mata: st_numscalar("t_len", strlen(st_vlmap("xw", 1)))
+		mata: st_numscalar("t_ok", st_vlmap("xw", 1) == substr(4000 * "0123456789", 1, st_numscalar("t_len")) & st_vlmap("xw", 2) == "A plain label")
+		display as text "  value-label sets: `got'; rows skipped: `nskip'; labels of xv that are not as stored: " scalar(t_bad)
+		display as text "  bytes kept of a text of 40,000: " %12.0fc scalar(t_len)
+		assert "`got'" == "applied 2"
+		assert scalar(t_bad) == 0
+		assert scalar(t_ok) == 1
+		assert (`nskip' == 1 & scalar(t_len) == 0) | (`nskip' == 0 & scalar(t_len) >= 32000)
+		assert "`: value label xv' `: value label xw'" == "xv xw"
+	}
+
+	display as text "(what follows is shown only; a failure here does not fail the test)"
+	capture noisily frame t233a {
+		mata: st_vlmodify("t233m", (1::rows(t_VL)), t_VL)
+		mata: st_numscalar("t_bad", t_vldiff("t233m", t_VL, "st_vlmodify()"))
+		display as text "  texts that st_vlmodify() does not keep: " scalar(t_bad)
+		forvalues i = 1/26 {
+			mata: st_local("x", t_VL[`i'])
+			capture label define t233d `i' `"`macval(x)'"', modify
+			if _rc display as text "  label define, code `i': r(" _rc ")"
+		}
+		mata: st_numscalar("t_bad", t_vldiff("t233d", t_VL, "label define"))
+		display as text "  texts that label define does not keep: " scalar(t_bad)
+		foreach l in xv t233m t233d {
+			quietly label list `l'
+			display as text "  labels that label list finds in `l': " r(k)
+		}
+	}
+}
+t_result vlabels_text `=_rc'
+
+* 234. sqlrand() on a split table whose key, person, repeats in two rows of the
+*      main table and is missing in two (fixture sqldta_test_rep), so that a row
+*      cannot be found by its key: the sample is drawn from the rows of the main
+*      table. A sample of more rows than there are is the full load, with none
+*      lost and none doubled, through two linked tables and, for the view,
+*      through one; and a filter on a column of a linked table keeps both rows
+*      of the key that repeats.
+t_reset
+capture noisily {
+	local frep `fdb' dataset(`fs'.sqldta_test_rep) labeltable(`fs'.sqldta_test_morelabels)
+	local frview `fdb' dataset(`fs'.sqldta_test_repview) labeltable(`fs'.sqldta_test_morelabels)
+	sqldta, `frep' frame(t234a)
+	assert r(N) == 7 & r(k) == 5
+	frame t234a {
+		assert word == cond(person == 11, "alpha", cond(person == 12, "bravo", cond(person == 13, "charlie", "")))
+		assert score == cond(person == 11, 1.5, cond(person == 13, 2.5, cond(person == 14, 3.5, .)))
+	}
+	sqldta, `frep' sqlrand(100) frame(t234b)
+	assert r(N) == 7 & r(k) == 5
+	display as text `"  `r(sql)'"'
+	assert strpos(`"`r(sql)'"', "(SELECT TOP (100) [id], [person], [visit] FROM") > 0
+	t_samedata t234b t234a
+	assert "`r(bad)'" == ""
+	sqldta, `frep' sqlrand(4) frame(t234c)
+	assert r(N) == 4
+	t_sampleof t234c t234a
+	sqldta if score < 3, `frep' sqlrand(100) frame(t234d)
+	assert r(N) == 3
+	frame t234d: assert inlist(id, 1, 2, 5)
+	t_sampleof t234d t234a
+
+	sqldta, `frview' frame(t234e)
+	assert r(N) == 7 & r(k) == 4
+	sqldta, `frview' sqlrand(100) frame(t234f)
+	assert r(N) == 7 & r(k) == 4
+	t_samedata t234f t234e
+	assert "`r(bad)'" == ""
+	sqldta, `frview' sqlrand(2) sqlwhere(word = 'alpha') frame(t234g)
+	assert r(N) == 2
+	frame t234g: assert inlist(id, 1, 2)
+	t_sampleof t234g t234e
+}
+t_result rand_key `=_rc'
+
+* 235. sqlrand() on a table split in three, of which the joined rows of any two
+*      are longer than a row of a work table of SQL Server can be, and which has
+*      no index (fixture sqldta_test_longa in sqldta_test): t_longtest. The
+*      times are shown, and what a full load gives, which stops if SQL Server
+*      chooses to join the tables with a work table of rows joined already.
+t_reset
+capture noisily {
+	t_longtest `fs'
+}
+t_result rand_long `=_rc'
+
+* 236. The same on the same tables with a primary key each, in sqldta_alt, by
+*      which SQL Server may choose other ways to join them
+t_reset
+capture noisily {
+	t_longtest sqldta_alt
+}
+t_result rand_long_key `=_rc'
+
+* 237. After clear mata, sqldta either still works or asks for discard; after
 *      discard it works. This test clears the Mata functions of this file, so
 *      it must stay last.
 t_reset
 capture noisily {
 	clear mata
-	capture noisily sqldta if num == 1, `fmain' frame(t233a)
+	capture noisily sqldta if num == 1, `fmain' frame(t237a)
 	display as text "after clear mata: r(" _rc ")"
 	discard
-	sqldta if num == 1, `fmain' frame(t233b)
+	sqldta if num == 1, `fmain' frame(t237b)
 	assert r(N) == 1
 }
 t_result if_clear_mata `=_rc'

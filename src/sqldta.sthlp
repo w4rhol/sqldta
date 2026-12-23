@@ -221,10 +221,12 @@ If the {it:if} qualifier is also given, a row is loaded only if it meets both:
 each run gives a different sample; {cmd:set seed} has no effect. The server
 reads and sorts every such row, so a sample from a large table takes time,
 although only {it:#} rows are sent to Stata. If {it:#} is more than the number
-of rows, every row is loaded. For a split table the server sorts the joined
-rows, and it stops with a message that it cannot create a row of that size if
-a joined row is longer than 8,094 bytes; loading fewer columns, with
-{opt sqlselect()}, may avoid that.
+of rows, every row is loaded. The server cannot sort rows longer than 8,094
+bytes, which a view that joins wide tables may have: it stops with a message
+that it cannot create a row of that size, and loading fewer columns, with
+{opt sqlselect()}, may avoid that. The sample of a
+{help sqldta##links:split table} is drawn before the linked tables are joined
+to it, so the length of the joined rows does not matter there.
 
 {phang}
 {opt unicode(columns)} loads the {cmd:char}, {cmd:varchar} and {cmd:text}
@@ -749,6 +751,14 @@ order. A note lists the columns left out, and {cmd:r(dropped)} holds them.{p_end
 {p 8 11 2}o{space 2}{opt sqlselect()}, the {it:if} qualifier, {opt sqlwhere()}
 and {opt sqlrand()} apply to the joined table as if it were one wide table, and
 the linked tables are not read in full.{p_end}
+{p 8 11 2}o{space 2}{opt sqlrand()} draws its sample before the linked tables
+are joined to it. If the key names each row of the main table, the server sorts
+the values of the key alone; if the key repeats there, or is missing in some
+rows, it sorts the rows of the main table. The rows of the sample arrive in no
+particular order, which may be that of the key.{p_end}
+{p 8 11 2}o{space 2}An index on the key of each table, which a primary key
+makes, lets the server check the key, join the tables and find the rows of a
+sample without sorting or searching a whole table.{p_end}
 {p 8 11 2}o{space 2}The tables can have at most 4,096 columns in all, the most
 that SQL Server allows in one {cmd:SELECT}.{p_end}
 {p 8 11 2}o{space 2}Label rows filed under the schema and name of a linked

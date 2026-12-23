@@ -233,10 +233,11 @@ program define sqldta, rclass
 	if `"`sqlselect'"' == "" & !`expr' & (`nlinks' > 0 | `mainall') local select *
 
 	* Linked tables are joined in SQL, inside a derived table, so that the
-	* column list, the filter and sqlrand() apply to the joined table
+	* column list and the filter apply to the joined table
 	local from `"`qmain'"'
 	if `nlinks' > 0 {
-		* Sets the local inner, the column list of the derived table
+		* Sets the locals inner, the column list of the derived table, and
+		* mcols, the columns of the main table alone
 		mata: _sqldta_joinlist(st_local("cols"), st_local("owners"), `mainall')
 		local joins
 		forvalues i = 1/`nlinks' {
@@ -260,15 +261,55 @@ program define sqldta, rclass
 		else local where `"(`sqlwhere')"'
 	}
 
-	_sqldta_sql `"`from'"' `"`select'"' `"`where'"' "`sqlrand'"
-	local sql `"`r(sql)'"'
-
 	* Only 1:1 links are supported, so a key that repeats in a linked table
 	* stops the command before any data are loaded
 	forvalues i = 1/`nlinks' {
 		_sqldta_keycheck `"`server'"' `"`database'"' `"`qlink`i''"' "`link`i''" ///
 			"`: word `i' of `lkeys''"
 	}
+
+	* sqlrand() on a split table. SQL Server sorts rows in a work table, whose
+	* rows can have at most 8,094 bytes, and the joined rows of wide tables are
+	* longer (test 232 in the log of ef9d92f), so the sample is drawn before the
+	* linked tables are joined to it. A 1:1 link adds no rows and removes none,
+	* so the sample is the same. If the key names each row of the main table,
+	* the server sorts the values of the key alone and finds the rows by them;
+	* otherwise it sorts the rows of the main table. A filter can use columns of
+	* the linked tables, so with one the sample is drawn from the joined table,
+	* of which the sort still holds only the key or the main table's columns.
+	* A hash join can keep rows in a work table as well. With one linked table
+	* those are rows of one table. With more, a row joined already could be
+	* among them, so the linked rows are looked up for each row of the sample
+	* with OUTER APPLY and TOP (1). SQL Server has no rule that turns that form
+	* into another kind of join, so it uses nested loops, which keep no rows.
+	local top `sqlrand'
+	if `nlinks' > 0 & "`sqlrand'" != "" {
+		local pool `"`qmain'"'
+		if `"`where'"' != "" local pool `"`from'"'
+		local k : word 1 of `lkeys'
+		_sqldta_keyunique `"`server'"' `"`database'"' `"`qmain'"' `"`dataschema'.`dataset'"' "`k'"
+		if r(unique) {
+			_sqldta_sql `"`pool'"' "[`k']" `"`where'"' "`sqlrand'"
+			local sample `"(`r(sql)') AS s INNER JOIN `qmain' AS m ON m.[`k'] = s.[`k']"'
+		}
+		else {
+			_sqldta_sql `"`pool'"' "`mcols'" `"`where'"' "`sqlrand'"
+			local sample `"(`r(sql)') AS m"'
+		}
+		if `nlinks' > 1 {
+			local joins
+			forvalues i = 1/`nlinks' {
+				local k : word `i' of `lkeys'
+				local joins `joins' OUTER APPLY (SELECT TOP (1) * FROM `qlink`i'' AS x WHERE x.[`k'] = m.[`k']) AS l`i'
+			}
+		}
+		local from `"(SELECT `inner' FROM `sample' `joins') AS t"'
+		local where
+		local top
+	}
+
+	_sqldta_sql `"`from'"' `"`select'"' `"`where'"' "`top'"
+	local sql `"`r(sql)'"'
 
 	* Data. A frame that exists is cleared here, which clear allows if it holds
 	* data, because odbc load ignores a clear written after a very long exec()
@@ -762,6 +803,27 @@ program define _sqldta_keycheck
 end
 
 
+* Looks whether the key of the main table names each of its rows, for sqlrand()
+* on a split table. Returns r(unique), 1 if every row has a key and no key
+* repeats.
+program define _sqldta_keyunique, rclass
+	version 16
+	args server database qmain object key
+
+	tempname f
+	frame create `f'
+	local sql SELECT COUNT(*) AS others FROM (SELECT TOP (1) [`key'] AS k FROM `qmain' ///
+		GROUP BY [`key'] HAVING COUNT(*) > 1 OR [`key'] IS NULL) AS d
+	_sqldta_odbc `f' `"`server'"' `"`database'"' `"`object'"' `"`sql'"'
+	if r(rc) {
+		local rc = r(rc)
+		exit `rc'
+	}
+	frame `f': local others = others[1]
+	return scalar unique = (`others' == 0)
+end
+
+
 * Every odbc load goes through _sqldta_odbc, which is in its own file,
 * _sqldta_odbc.ado, because the dialog helper sqldta_dlg.ado uses it too.
 
@@ -1000,15 +1062,16 @@ end
 * The time grows with the label rows alone, and nearly all of it is in Mata:
 * _sqldta_lblprep puts the rows in order, matches each to its variable and sets
 * the value labels, variable labels and notes. It leaves the few rows whose
-* validity a command must decide, which are applied here, in their order. A
-* table with many label rows pays for this step twice when it is loaded from
-* the dialog, in its description and in the load that waits for that, so the
-* step was rewritten on 20 Oct 2026 and again for 1.4.1, without a change in
-* what is applied, skipped and counted, but for one kind of text. A label in
-* which compound double quotes do not pair cannot be given to a command: label
-* variable refused one that held a double quote and a single quote together,
-* and added those two characters to one that ended in a backquote (test log of
-* ef9d92f). Variable labels and value labels are now set as they are stored.
+* validity a command must decide, and any value label whose text Mata did not
+* keep, which are applied here, in their order. A table with many label rows
+* pays for this step twice when it is loaded from the dialog, in its
+* description and in the load that waits for that, so the step was rewritten on
+* 20 Oct 2026 and again for 1.4.1, without a change in what is applied, skipped
+* and counted, but for one kind of text. A label in which compound double
+* quotes do not pair cannot be given to a command: label variable refused one
+* that held a double quote and a single quote together, and added those two
+* characters to one that ended in a backquote (test log of ef9d92f). Variable
+* labels and value labels are now set as they are stored.
 * Returns r(n_vallabels), r(n_varlabels), r(n_formats), r(n_varnotes),
 * r(n_dtanotes) and r(n_skipped).
 program define _sqldta_apply, rclass
@@ -1492,26 +1555,33 @@ void _sqldta_sellist(string scalar names, string scalar positions, string scalar
 // columns of clist, each from the table of its number in owners, m for the
 // main table (0) and l1, l2 and so on for the linked ones. If mainall is not
 // 0, every column of the main table can be loaded, so m.* stands for them.
-// Sets the local inner.
+// Sets the locals inner and mcols, the main table's columns of clist alone.
 void _sqldta_joinlist(string scalar clist, string scalar owners, real scalar mainall)
 {
-	string rowvector C, O, out
-	real scalar i, k
+	string rowvector C, O, out, own
+	real scalar i, k, n
 
 	C = tokens(clist)
 	O = tokens(owners)
 	out = J(1, cols(C) + 1, "")
+	own = J(1, cols(C), "")
 	k = 0
+	n = 0
 	if (mainall) {
 		k++
 		out[k] = "m.*"
 	}
 	for (i = 1; i <= cols(C); i++) {
-		if (O[i] == "0" & mainall) continue
+		if (O[i] == "0") {
+			n++
+			own[n] = "[" + C[i] + "]"
+			if (mainall) continue
+		}
 		k++
 		out[k] = (O[i] == "0" ? "m" : "l" + O[i]) + ".[" + C[i] + "]"
 	}
 	st_local("inner", _sqldta_join(out, k, ", "))
+	st_local("mcols", _sqldta_join(own, n, ", "))
 }
 
 // Sets the display formats of the variables of the current frame that arrived
@@ -1646,7 +1716,10 @@ string scalar _sqldta_cutbytes(string scalar x, real scalar n)
 // accepting 2,147,483,647 without the label being found under that code), and
 // those whose text is longer than the 32,000 bytes of a value label. The
 // commands run after the rows set here, so a row that follows one of these for
-// the same variable and code is left as well.
+// the same variable and code is left as well. st_vlmodify() reports nothing,
+// and one of the 27 texts that test 231 gave it was not read back as it was
+// given (test log of 8ffa432), so each text is read back here, and a row whose
+// text is not there as it was given is left to the command too.
 //
 // The variable labels are set with st_varlabel(), cut to the 80 characters
 // that a label holds, a later row for the same variable replacing an earlier
@@ -1664,13 +1737,13 @@ string scalar _sqldta_cutbytes(string scalar x, real scalar n)
 // _sqldta_apply, with the rows of value labels named above, in locals.
 void _sqldta_lblprep(string scalar target, string scalar allcols)
 {
-	string colvector ty, vn, dc, ln, texts
+	string colvector ty, vn, dc, ln, kept
 	string rowvector names, AC, sets
 	string scalar t, x, cur, prev, head
-	real colvector tab, num, key, zero, vj, g, astext, p, q, sj, sc, sr, codes
+	real colvector tab, num, key, zero, vj, g, astext, p, q, sj, sc, sr, codes, last, back, rest
 	real rowvector isstr
 	real scalar i, j, k, m, n, r, nv, nt, code, left, lo, hi, maxlen
-	real scalar nset, nleft, nu, nskip, nvl, nvn, ndn, jnote
+	real scalar nset, nback, nleft, nu, nskip, nvl, nvn, ndn, nopt, jnote
 	transmorphic scalar A, U
 
 	ty = strlower(st_sdata(., "PropertyType"))
@@ -1749,15 +1822,16 @@ void _sqldta_lblprep(string scalar target, string scalar allcols)
 	p = order((g, key, (1::n)), (1, 2, 3))
 
 	// sj, sc and sr hold the variable, code and row of each value label to set
-	// here, and U the variable and code of each that is left; jnote is the
-	// variable whose notes are being set, or 0 for the dataset, and m the number
-	// of its notes
+	// here, rest the rows left to the commands, and U the variable and code of
+	// each value label among those; jnote is the variable whose notes are being
+	// set, or 0 for the dataset, and m the number of its notes
 	lo = c("minlong")
 	hi = c("maxlong")
 	maxlen = c("charlen")
 	sj = J(n, 1, .)
 	sc = J(n, 1, .)
 	sr = J(n, 1, .)
+	rest = J(n, 1, .)
 	U = asarray_create()
 	nset = 0
 	nleft = 0
@@ -1781,7 +1855,6 @@ void _sqldta_lblprep(string scalar target, string scalar allcols)
 				continue
 			}
 		}
-		x = ""
 		if (t == "valuelabel") {
 			if (isstr[j]) continue
 			code = num[i]
@@ -1798,8 +1871,7 @@ void _sqldta_lblprep(string scalar target, string scalar allcols)
 				sr[nset] = i
 				continue
 			}
-			x = strofreal(code, "%21.0g")
-			asarray(U, strofreal(j) + " " + x, 1)
+			asarray(U, strofreal(j) + " " + strofreal(code, "%21.0g"), 1)
 			nu++
 		}
 		else if (t == "variablelabel") {
@@ -1827,23 +1899,23 @@ void _sqldta_lblprep(string scalar target, string scalar allcols)
 			continue
 		}
 		nleft++
-		st_local("_sqldta_t" + strofreal(nleft), t)
-		st_local("_sqldta_v" + strofreal(nleft), (j ? names[j] : "_dta"))
-		st_local("_sqldta_c" + strofreal(nleft), x)
-		st_local("_sqldta_x" + strofreal(nleft), ln[i])
+		rest[nleft] = i
 	}
 	if (jnote < .) st_global(head + "0]", strofreal(m))
 
 	// The value labels, one st_vlmodify() for each variable, with the last of
-	// the rows for the same code
+	// the rows for the same code, whose number is in last. back holds the rows
+	// whose text is not there afterwards as it was given.
 	k = 0
+	nback = 0
+	back = J(nset, 1, .)
 	sets = J(1, nv, "")
 	if (nset) {
 		sj = sj[|1 \ nset|]
 		sc = sc[|1 \ nset|]
 		q = order((sj, sc, (1::nset)), (1, 2, 3))
 		codes = J(nset, 1, .)
-		texts = J(nset, 1, "")
+		last = J(nset, 1, .)
 		r = 1
 		while (r <= nset) {
 			j = sj[q[r]]
@@ -1853,23 +1925,45 @@ void _sqldta_lblprep(string scalar target, string scalar allcols)
 				if (m == 0) m = 1
 				else if (sc[q[i]] != codes[m]) m++
 				codes[m] = sc[q[i]]
-				texts[m] = ln[sr[q[i]]]
+				last[m] = sr[q[i]]
 			}
-			st_vlmodify(names[j], codes[|1 \ m|], texts[|1 \ m|])
-			k++
-			sets[k] = names[j]
-			st_local("_sqldta_nopt" + strofreal(k), strofreal(i - r))
+			nopt = i - r
 			r = i
+			st_vlmodify(names[j], codes[|1 \ m|], ln[last[|1 \ m|]])
+			kept = st_vlmap(names[j], codes[|1 \ m|])
+			for (i = 1; i <= m; i++) {
+				if (kept[i] == ln[last[i]]) continue
+				nback++
+				back[nback] = last[i]
+				nopt--
+			}
+			if (nopt) {
+				k++
+				sets[k] = names[j]
+				st_local("_sqldta_nopt" + strofreal(k), strofreal(nopt))
+			}
 		}
 	}
 	st_framecurrent(cur)
+
+	// The rows left to the commands. Those of back come first, because a row of
+	// rest may be a later one for the same variable and code.
+	for (r = 1; r <= nback + nleft; r++) {
+		if (r <= nback) i = back[r]
+		else i = rest[r - nback]
+		x = strofreal(r)
+		st_local("_sqldta_t" + x, ty[i])
+		st_local("_sqldta_v" + x, (ty[i] == "datasetlabel" ? "_dta" : names[vj[i]]))
+		st_local("_sqldta_c" + x, (ty[i] == "valuelabel" ? strofreal(num[i], "%21.0g") : ""))
+		st_local("_sqldta_x" + x, ln[i])
+	}
 
 	st_local("_sqldta_vlsets", _sqldta_join(sets, k, " "))
 	st_local("_sqldta_nskip", strofreal(nskip))
 	st_local("_sqldta_nvl", strofreal(nvl))
 	st_local("_sqldta_nvn", strofreal(nvn))
 	st_local("_sqldta_ndn", strofreal(ndn))
-	st_local("_sqldta_k", strofreal(nleft))
+	st_local("_sqldta_k", strofreal(nback + nleft))
 }
 
 void _sqldta_fail(string scalar msg)

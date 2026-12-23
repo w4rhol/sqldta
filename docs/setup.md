@@ -204,6 +204,8 @@ A table whose columns are split across several tables that share a key column ca
 
 There can be several linked tables, as in the example above, where `MyTable` is split across three tables. Every Link row is filed under the main table; a Link row filed under a linked table is not followed. Number the linked tables 1, 2, 3 and so on in PropertyCode to set the order in which their columns are loaded, after those of the main table. Linked tables without a number come last, in the order of their names. The tables can have at most 4,096 columns in all, the [most that SQL Server allows in one SELECT](https://learn.microsoft.com/en-us/sql/sql-server/maximum-capacity-specifications-for-sql-server).
 
+Give each of the tables an index on the key, which a primary key or a unique constraint makes. `sqldta` checks at every load that the key does not repeat in the linked tables, and with `sqlrand()` whether it names each row of the main table. With the index, SQL Server can do this, join the tables and find the rows of a sample without sorting or searching whole tables.
+
 The labels, formats and notes of a linked table's columns can be filed under that table or under the main table. If two of the tables have a row for the same thing, such as a data label or the label of the key, the first table's is used: the main table's, then those of the linked tables in order. Notes are all applied, in the same order. The dialog shows the main table's description, and the first linked table's only if the main table has none.
 
 ### A label table of another layout
@@ -248,6 +250,6 @@ The dialog lists the servers in `SQLDTA_SERVERS`, the databases in `SQLDTA_DATAB
 | `note: connected to ... via fallback driver ...` | the earlier templates did not connect, usually because the machine lacks their drivers; `sqldta settings` shows the result of each; install the preferred driver, or accept the fallback |
 | `label table ... not found or not readable, so no labels applied` | the label table does not exist in that database, has another name or schema, or the login cannot read it |
 | `label table ... lacks columns of its layout` | the label table is not of the layout above; a view can give it that layout |
-| `Cannot create a row of size ... which is greater than the allowable maximum row size` | `sqlrand()` on a split table: SQL Server sorts the joined rows, and one of them is too long; load fewer columns with `sqlselect()`, or load without `sqlrand()` |
+| `Cannot create a row of size ... which is greater than the allowable maximum row size` | SQL Server cannot sort rows longer than 8,094 bytes, or keep them in a work table for a join; usually this is `sqlrand()` on a view that joins wide tables; load fewer columns with `sqlselect()`, load without `sqlrand()`, or describe the tables as a split table with Link rows instead of joining them in a view, because `sqldta` draws the sample of a split table before it joins the tables |
 | `columns left out because their names are not valid Stata names` | rename those columns in a view, with `AS` |
 | `variable x was long now double` | `odbc load` read an `int` column that holds a value above 2,147,483,620, the largest `long`, such as 2,147,483,647; the values are exact |
