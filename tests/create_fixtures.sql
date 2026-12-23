@@ -20,10 +20,11 @@
 --   - sqldta_test.sqldta_test_adm, a generated table of 20,000 admissions,
 --     for the tests of the README's examples of sqlwhere() and the if
 --     qualifier;
---   - small tables written out in full, for the tests of links, sqlselect(),
---     the if qualifier, display formats, the data label, the order of notes,
---     the SQL Server data types, date-time and time values, unicode(), the
---     label step, and tables of the same name in two schemas;
+--   - small tables written out in full, for the tests of links and their
+--     order, sqlselect(), the if qualifier, display formats, the data label,
+--     the order of notes, the SQL Server data types, date-time and time
+--     values, unicode(), the label step, and tables of the same name in two
+--     schemas;
 --   - sqldta_test.sqldta_test_otherlayout, a label table without the columns
 --     of the layout, and dbo.sqldta_test_dflt, a table in the default schema;
 --   - sqldta_test.sqldta_test_oldlabels, a label table of the predecessor's
@@ -72,6 +73,7 @@ GO
 -- dropped here too (CLAUDE.md, Coding conventions).
 IF OBJECT_ID(N'ref.DataProperties', N'V') IS NOT NULL DROP VIEW ref.DataProperties;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_view', N'V') IS NOT NULL DROP VIEW sqldta_test.sqldta_test_view;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_ordview', N'V') IS NOT NULL DROP VIEW sqldta_test.sqldta_test_ordview;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_rnd', N'FN') IS NOT NULL DROP FUNCTION sqldta_test.sqldta_test_rnd;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_labels', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_labels;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_known', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_known;
@@ -94,6 +96,11 @@ IF OBJECT_ID(N'sqldta_alt.sqldta_test_same', N'U') IS NOT NULL DROP TABLE sqldta
 IF OBJECT_ID(N'sqldta_test.sqldta_test_samepart', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_samepart;
 IF OBJECT_ID(N'sqldta_alt.sqldta_test_samepart', N'U') IS NOT NULL DROP TABLE sqldta_alt.sqldta_test_samepart;
 IF OBJECT_ID(N'ref.sqldta_test_samex', N'U') IS NOT NULL DROP TABLE ref.sqldta_test_samex;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_ordmain', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_ordmain;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_orda', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_orda;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_ordb', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_ordb;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_ordc', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_ordc;
+IF OBJECT_ID(N'sqldta_test.sqldta_test_ordd', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_ordd;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_otherlayout', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_otherlayout;
 IF OBJECT_ID(N'sqldta_test.sqldta_test_oldlabels', N'U') IS NOT NULL DROP TABLE sqldta_test.sqldta_test_oldlabels;
 IF OBJECT_ID(N'dbo.sqldta_test_dflt', N'U') IS NOT NULL DROP TABLE dbo.sqldta_test_dflt;
@@ -123,7 +130,7 @@ END');
 -- The seed of the generated tables, and the version of the fixtures, which
 -- tests/test_sqldta.do expects
 DECLARE @seed bigint = 20261021;
-DECLARE @version int = 4;
+DECLARE @version int = 5;
 
 -- The layout of a label table (CLAUDE.md, Metadata contract): the rows of a
 -- table are those whose TableSchema and TableName are its schema and name.
@@ -209,9 +216,10 @@ INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, 
 --
 -- sqldta_test_main is linked by id to ref.sqldta_test_part (named with its
 -- schema) and to sqldta_test_part2 (named without one, so it is looked for in
--- the schema of the main table, sqldta_test). sqldta follows Link rows in the
--- order of their PropertyText, which SQL Server sorts by the database's
--- collation; sqldta_test_part is in ref so that 'ref.sqldta_test_part' comes
+-- the schema of the main table, sqldta_test). sqldta follows Link rows without
+-- a PropertyCode in the order of their PropertyText, which SQL Server sorts by
+-- the database's collation (sqldta_test_ordmain, below, has them with one);
+-- sqldta_test_part is in ref so that 'ref.sqldta_test_part' comes
 -- before 'sqldta_test_part2' under any collation, which would not hold for a
 -- full stop against an underscore. Loaded together they give 8 observations
 -- and 11 variables:
@@ -298,7 +306,8 @@ INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, 
 -- not count: it returns the text of the one of PropertyCode 1 of the table
 -- loaded in r(description), which the dialog shows (tests 164, 165 and 226).
 -- The row of the linked table ref.sqldta_test_part is not taken for
--- sqldta_test_main, and sqldta_test_types has no row of PropertyCode 1.
+-- sqldta_test_main, which has its own, and sqldta_test_types has no row of
+-- PropertyCode 1. sqldta_test_ordmain, below, takes a linked table's.
 INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, PropertyType, DataType, PropertyCode, PropertyText) VALUES
 (N'sqldta_test', N'sqldta_test_main',  NULL, N'DatasetDescription', NULL, N'2',  N'Second paragraph of the description'),
 (N'sqldta_test', N'sqldta_test_main',  NULL, N'DatasetDescription', NULL, N'1',  N'First paragraph of the description, with "double quotes", a `backquote'' and $HOME'),
@@ -707,6 +716,78 @@ INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, 
 (N'ref',         N'sqldta_test_samex',    N'x',  N'VariableLabel', NULL, NULL, N'x, filed under ref.sqldta_test_samex'),
 (N'dbo',         N'sqldta_test_same',     N'a',  N'VariableLabel', NULL, NULL, N'Filed under dbo, so not fetched');
 
+-- A table split across five, for the order of Link rows and for label rows
+-- that several of the tables have for the same thing (tests 228 and 229).
+-- sqldta_test_ordmain is linked by id to sqldta_test_ordc (PropertyCode 1),
+-- sqldta_test_ordb (2, and 5 as well, named with its schema),
+-- sqldta_test_orda (10) and sqldta_test_ordd (no PropertyCode). sqldta joins
+-- them in the order c, b, a, d: by the number, not by the name or by the text
+-- of the code, under which 10 comes before 2, with the one that has no number
+-- last and the one given twice once. The column shared is in a, b and c, and
+-- comes from c, the first of the three. The texts are chosen so that the one
+-- to be applied is neither the first nor the last of its kind in text order.
+-- Expected result with labels(all): 3 observations; variables id m1 shared c1
+-- b1 a1 d1; left out sqldta_test_ordb.shared and sqldta_test_orda.shared;
+-- value-label sets 1 (shared, with codes 1 and 3 from c, and code 2 from a,
+-- which the others do not have; the quotes in the text of code 3 of a make
+-- sqldta set it with label define, after the labels set in Mata); variable
+-- labels 4 (the label of id, which under a differs from the main table's only
+-- in case, once, as the main table has it, and the three of shared, of which
+-- that of c is applied last); variable notes 2, of c, then b; dataset notes
+-- 4, two of the main table, then one of c and one of a; label rows skipped 0;
+-- the data label of the main table; and the description of c, since the main
+-- table has no paragraph of PropertyCode 1.
+-- sqldta_test_ordview is a view of sqldta_test_ordmain, linked to a (1) and
+-- b (2), with no label rows but these two, so that it takes the data label and
+-- the description of a. Expected result with labels(all): 3 observations;
+-- variables id m1 shared a1 b1; value-label sets 1, variable labels 3,
+-- variable notes 1, dataset notes 1, label rows skipped 0.
+
+CREATE TABLE sqldta_test.sqldta_test_ordmain (id int NOT NULL, m1 int NULL);
+INSERT INTO sqldta_test.sqldta_test_ordmain (id, m1) VALUES (1, 11), (2, 12), (3, 13);
+CREATE TABLE sqldta_test.sqldta_test_orda (id int NOT NULL, shared int NULL, a1 int NULL);
+INSERT INTO sqldta_test.sqldta_test_orda (id, shared, a1) VALUES (1, -1, 21), (2, -1, 22), (3, -1, 23);
+CREATE TABLE sqldta_test.sqldta_test_ordb (id int NOT NULL, shared int NULL, b1 int NULL);
+INSERT INTO sqldta_test.sqldta_test_ordb (id, shared, b1) VALUES (1, -2, 31), (2, -2, 32), (3, -2, 33);
+CREATE TABLE sqldta_test.sqldta_test_ordc (id int NOT NULL, shared int NULL, c1 int NULL);
+INSERT INTO sqldta_test.sqldta_test_ordc (id, shared, c1) VALUES (1, 1, 41), (2, 2, 42), (3, 3, 43);
+CREATE TABLE sqldta_test.sqldta_test_ordd (id int NOT NULL, d1 int NULL);
+INSERT INTO sqldta_test.sqldta_test_ordd (id, d1) VALUES (1, 51), (2, 52), (3, 53);
+EXEC (N'CREATE VIEW sqldta_test.sqldta_test_ordview AS SELECT id, m1 FROM sqldta_test.sqldta_test_ordmain');
+
+INSERT INTO sqldta_test.sqldta_test_labels (TableSchema, TableName, ColumnName, PropertyType, DataType, PropertyCode, PropertyText) VALUES
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'Link',               NULL, N'10', N'sqldta_test_orda'),
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'Link',               NULL, N'2',  N'sqldta_test_ordb'),
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'Link',               NULL, N'5',  N'sqldta_test.sqldta_test_ordb'),
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'Link',               NULL, N'1',  N'sqldta_test_ordc'),
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'Link',               NULL, NULL,  N'sqldta_test_ordd'),
+(N'sqldta_test', N'sqldta_test_ordmain', N'id',     N'VariableLabel',      NULL, NULL,  N'Key of the five tables'),
+(N'sqldta_test', N'sqldta_test_ordmain', NULL,      N'DatasetLabel',       NULL, NULL,  N'Main table of five'),
+(N'sqldta_test', N'sqldta_test_ordmain', NULL,      N'DatasetNote',        NULL, N'1',  N'Note 1 of the main table'),
+(N'sqldta_test', N'sqldta_test_ordmain', NULL,      N'DatasetNote',        NULL, N'2',  N'Note 2 of the main table'),
+(N'sqldta_test', N'sqldta_test_ordmain', NULL,      N'DatasetDescription', NULL, N'2',  N'Second paragraph of the main table, with no first'),
+(N'sqldta_test', N'sqldta_test_orda',    N'id',     N'VariableLabel',      NULL, NULL,  N'KEY OF THE FIVE TABLES'),
+(N'sqldta_test', N'sqldta_test_orda',    N'shared', N'VariableLabel',      NULL, NULL,  N'A label of shared, under a'),
+(N'sqldta_test', N'sqldta_test_orda',    N'shared', N'ValueLabel',         NULL, N'1',  N'A one, under a'),
+(N'sqldta_test', N'sqldta_test_orda',    N'shared', N'ValueLabel',         NULL, N'2',  N'A two, under a'),
+(N'sqldta_test', N'sqldta_test_orda',    N'shared', N'ValueLabel',         NULL, N'3',  N'Z `"three"'', under a'),
+(N'sqldta_test', N'sqldta_test_orda',    NULL,      N'DatasetLabel',       NULL, NULL,  N'A data label, under a'),
+(N'sqldta_test', N'sqldta_test_orda',    NULL,      N'DatasetNote',        NULL, N'1',  N'Note 1 of a'),
+(N'sqldta_test', N'sqldta_test_orda',    NULL,      N'DatasetDescription', NULL, N'1',  N'Z description, of a'),
+(N'sqldta_test', N'sqldta_test_ordb',    N'shared', N'VariableLabel',      NULL, NULL,  N'Z label of shared, under b'),
+(N'sqldta_test', N'sqldta_test_ordb',    N'shared', N'ValueLabel',         NULL, N'1',  N'Z one, under b'),
+(N'sqldta_test', N'sqldta_test_ordb',    N'shared', N'VariableNote',       NULL, N'1',  N'A note on shared, under b'),
+(N'sqldta_test', N'sqldta_test_ordb',    NULL,      N'DatasetLabel',       NULL, NULL,  N'Z data label, under b'),
+(N'sqldta_test', N'sqldta_test_ordb',    NULL,      N'DatasetDescription', NULL, N'1',  N'A description, of b'),
+(N'sqldta_test', N'sqldta_test_ordc',    N'shared', N'VariableLabel',      NULL, NULL,  N'M label of shared, under c'),
+(N'sqldta_test', N'sqldta_test_ordc',    N'shared', N'ValueLabel',         NULL, N'1',  N'M one, under c'),
+(N'sqldta_test', N'sqldta_test_ordc',    N'shared', N'ValueLabel',         NULL, N'3',  N'M three, under c'),
+(N'sqldta_test', N'sqldta_test_ordc',    N'shared', N'VariableNote',       NULL, N'1',  N'M note on shared, under c'),
+(N'sqldta_test', N'sqldta_test_ordc',    NULL,      N'DatasetNote',        NULL, N'1',  N'Note 1 of c'),
+(N'sqldta_test', N'sqldta_test_ordc',    NULL,      N'DatasetDescription', NULL, N'1',  N'M description, of c'),
+(N'sqldta_test', N'sqldta_test_ordview', N'id',     N'Link',               NULL, N'1',  N'sqldta_test_orda'),
+(N'sqldta_test', N'sqldta_test_ordview', N'id',     N'Link',               NULL, N'2',  N'sqldta_test_ordb');
+
 -- sqldta_test_known: 1,000 rows of generated values, in 11 columns whose
 -- names are in mixed case, for the tests of lowercase and of names typed in
 -- another case. Its label rows are above. Category holds the codes of its
@@ -846,18 +927,19 @@ INSERT INTO sqldta_test.sqldta_test_otherlayout (TableName, ItemName, ItemText) 
 -- sqldta reads when SQLDTA_LABELFALLBACK names it and the label table is not
 -- found (tests 222 to 225). Its rows are filed by the table's name alone, in
 -- Dataset. It holds a copy of the rows of the fixture label table for the
--- known table, the split table sqldta_test_main with its linked table
--- ref.sqldta_test_part, and the types table, with their DataType values: the
--- types table's rows keep the current names, and the others take the
--- predecessor's (Opt, Var, NoteVar, NoteDta) and the earlier Format and
--- DtaLabel, so that the table mixes the two, as a site's may. Loaded through
--- it, these tables get the same labels as through the fixture label table.
+-- known table, the split tables sqldta_test_main, with its linked table
+-- ref.sqldta_test_part, and sqldta_test_ordmain, with its linked tables, and
+-- the types table, with their DataType values: the types table's rows keep
+-- the current names, and the others take the predecessor's (Opt, Var,
+-- NoteVar, NoteDta) and the earlier Format and DtaLabel, so that the table
+-- mixes the two, as a site's may. Loaded through it, these tables get the
+-- same labels as through the fixture label table.
 -- Four rows for sqldta_test_same, which apply to the tables of that name in
 -- sqldta_test and sqldta_alt alike, have a type in lower case and a value
 -- label whose DataType is not INT: loaded through it, each of the two tables
 -- gets value-label sets 1, variable labels 1, dataset notes 1, label rows
 -- skipped 0, the data label 'Same name, from the earlier layout', and no
--- linked table. 94 rows.
+-- linked table. 123 rows.
 CREATE TABLE sqldta_test.sqldta_test_oldlabels (
     Dataset   varchar(128) NOT NULL,
     VarName   varchar(128) NULL,
@@ -885,7 +967,8 @@ SELECT TableName,
        PropertyText
 FROM sqldta_test.sqldta_test_labels
 WHERE (TableSchema = N'sqldta_test'
-       AND TableName IN (N'sqldta_test_known', N'sqldta_test_main', N'sqldta_test_types'))
+       AND TableName IN (N'sqldta_test_known', N'sqldta_test_main', N'sqldta_test_types',
+                         N'sqldta_test_ordmain', N'sqldta_test_orda', N'sqldta_test_ordb', N'sqldta_test_ordc'))
    OR (TableSchema = N'ref' AND TableName = N'sqldta_test_part');
 INSERT INTO sqldta_test.sqldta_test_oldlabels (Dataset, VarName, LabelType, DataType, DataCode, LabelName) VALUES
 ('sqldta_test_same', 'a',  'var',          NULL,      NULL, 'a, from the earlier layout'),
@@ -911,9 +994,9 @@ CREATE TABLE sqldta_test.sqldta_test_version (FixtureVersion int NOT NULL, Gener
 INSERT INTO sqldta_test.sqldta_test_version (FixtureVersion, GeneratorSeed) VALUES (@version, @seed);
 
 -- The number of rows of each fixture table. Expected: sqldta_test_labels
--- 1,161, sqldta_test_known 1,000, sqldta_test_adm 20,000, sqldta_test_main 8,
+-- 1,192, sqldta_test_known 1,000, sqldta_test_adm 20,000, sqldta_test_main 8,
 -- sqldta_test_types 6, sqldta_test_dt 12, sqldta_test_wide 2,
--- ref.DataProperties 1,161, sqldta_test_oldlabels 94.
+-- ref.DataProperties 1,192, sqldta_test_oldlabels 123.
 SELECT N'sqldta_test_labels' AS fixture, COUNT(*) AS n_rows FROM sqldta_test.sqldta_test_labels
 UNION ALL SELECT N'sqldta_test_known', COUNT(*) FROM sqldta_test.sqldta_test_known
 UNION ALL SELECT N'sqldta_test_adm', COUNT(*) FROM sqldta_test.sqldta_test_adm

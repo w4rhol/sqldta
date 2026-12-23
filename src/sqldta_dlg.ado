@@ -1,4 +1,4 @@
-*! version 1.3.1 29oct2026
+*! version 1.4.0 23dec2026
 * sqldta_dlg: helper for the sqldta dialog, sqldta.dlg
 *
 *   sqldta_dlg query databases, server(name)
@@ -35,7 +35,9 @@
 * that the list shows to the columns to load or to the Unicode columns. With
 * the global SQLDTA_DLGREMEMBER set to anything other than 0, the dialog
 * reopens at the server used last, and at the database and schema chosen
-* last on each server.
+* last on each server. A table, schema, database or server chosen while a
+* table is being described is acted on when that description ends. Once the
+* dialog has been closed, these subcommands stop without a message.
 program define sqldta_dlg, rclass
 	version 16
 	gettoken sub 0 : 0, parse(" ,")
@@ -53,6 +55,11 @@ program define sqldta_dlg, rclass
 		exit _rc
 	}
 	else if inlist(`"`sub'"', "start", "databases", "schemas", "tables", "describe", "column", "find", "refresh", "addall") {
+		* OK, Cancel and the close icon can close the dialog while this is
+		* queued or running. There is then nothing left to fill, so it stops
+		* without a message.
+		capture _sqldta_dlg_checkopen
+		if _rc exit
 		* The dialog's handlers do nothing while its property isLoading is
 		* true, so that the values set here do not start the helper again.
 		* The dialog may have been closed, so a failure to set it is ignored.
@@ -60,6 +67,10 @@ program define sqldta_dlg, rclass
 		capture noisily _sqldta_dlg_on`sub' `0'
 		local rc = _rc
 		capture .sqldta_dlg.isLoading.setfalse
+		if `rc' {
+			capture _sqldta_dlg_checkopen
+			if _rc exit
+		}
 		exit `rc'
 	}
 	display as error `"sqldta_dlg: unknown subcommand `sub' `what'"'
@@ -169,15 +180,15 @@ end
 * labels(all), so that they are exactly what a load would give; unicode(*)
 * makes sqldta list in r(unicode) the char, varchar and text columns, which
 * unicode() affects. The number of rows comes from sys.partitions and is
-* missing for a view. Returns
-* r(rc), r(columns) (the variables a load would give, in order), r(textcols)
-* (the char, varchar and text columns), r(links), r(dropped),
-* r(labelstatus), r(datalabel) (empty unless a DatasetLabel row gives one),
-* r(description) (the DatasetDescription paragraph of PropertyCode 1, or
-* empty), r(n_notes), r(note1), r(note2) and so on, r(rows), and r(text), the
-* description that the dialog shows, made from the others. The text of each
-* column, which query column returns, is kept until the next description,
-* and emptied if this one fails.
+* missing for a view. Returns r(rc), r(columns) (the variables a load would
+* give, in order), r(textcols) (the char, varchar and text columns), r(links),
+* r(dropped), r(labelstatus), r(datalabel) (empty unless a DatasetLabel row
+* gives one), r(description) and r(desctable) (the DatasetDescription
+* paragraph of PropertyCode 1 and the table it describes, which is a linked
+* table if the table itself has none), r(n_notes), r(note1), r(note2) and so
+* on, r(rows), and r(text), the description that the dialog shows, made from
+* the others. The text of each column, which query column returns, is kept
+* until the next description, and emptied if this one fails.
 program define _sqldta_dlg_describe, rclass
 	version 16
 	syntax , SERver(string) DATABase(string) DATASet(string) [LABELTable(string)]
@@ -201,6 +212,7 @@ program define _sqldta_dlg_describe, rclass
 	local labelstatus `r(labelstatus)'
 	local textcols `r(unicode)'
 	mata: st_local("description", st_global("r(description)"))
+	local desctable `"`r(desctable)'"'
 
 	local columns
 	local datalabel
@@ -250,6 +262,7 @@ program define _sqldta_dlg_describe, rclass
 	return local textcols `textcols'
 	return local datalabel `"`macval(datalabel)'"'
 	return local description `"`macval(description)'"'
+	return local desctable `"`desctable'"'
 	return scalar n_notes = `nn'
 	forvalues i = 1/`nn' {
 		return local note`i' `"`macval(note`i')'"'
@@ -536,7 +549,8 @@ end
 
 * Shows the description of the selected table, fills the list of its columns
 * on the Advanced tab, as the field Find leaves it, selects the first column
-* and shows its labels
+* and shows its labels. If another table, schema, database or server was
+* chosen while the table was described, acts on that choice instead.
 program define _sqldta_dlg_ondescribe
 	version 16
 
@@ -572,8 +586,49 @@ program define _sqldta_dlg_ondescribe
 	if `rc' {
 		local text sqldta stopped with error `rc' on `database'.`dataset'; loading the table shows the reason.
 	}
+
+	* The description of a table with many label rows takes time. The dialog
+	* may have been closed meanwhile, or another choice made in it, which its
+	* handlers ignored because isLoading is true.
+	_sqldta_dlg_checkopen
+	_sqldta_dlg_changed `"`server'"' `"`database'"' `"`schema'"' `"`table'"'
+	local next `r(next)'
+	if "`next'" != "" {
+		_sqldta_dlg_on`next'
+		exit
+	}
 	_sqldta_dlg_message `"`macval(text)'"'
 	_sqldta_dlg_showlist
+end
+
+
+* Compares the server, database, schema and table given, those of the table
+* just described, with those now selected in the dialog. Returns in r(next)
+* the subcommand that the dialog's handler for a change would have run,
+* databases, schemas, tables or describe, for the first in that order that
+* has changed, and nothing if none has. A server, database or schema that is
+* not in its list is passed over, because it may be a name still being typed,
+* which waits for Refresh lists.
+program define _sqldta_dlg_changed, rclass
+	version 16
+	args server database schema table
+
+	local next
+	_sqldta_dlg_value main.lb_table
+	if `"`r(value)'"' != `"`table'"' local next describe
+	local actions tables schemas databases
+	foreach c in schema database server {
+		gettoken action actions : actions
+		_sqldta_dlg_value main.cb_`c'
+		local value `"`r(value)'"'
+		if `"`value'"' == `"``c''"' continue
+		* 0 before the number of items, so that n is 0 if there is no list
+		local n = 0`.sqldta_dlg.ls_`c'.arrnels'
+		forvalues i = 1/`n' {
+			if `"`.sqldta_dlg.ls_`c'[`i']'"' == `"`value'"' local next `action'
+		}
+	}
+	return local next `next'
 end
 
 
@@ -679,6 +734,19 @@ program define _sqldta_dlg_clear
 end
 
 
+* Stops with error 4020, and shows no message, if the dialog has been closed.
+* The dialog's LISTs are arrays of the class system that exist only while it
+* is open. Changing one after that stopped with "not an array", r(4020), which
+* showed when OK was clicked before a description had finished (the
+* maintainer's report and checks of 23 Dec 2026). The dialog counts as closed
+* only if neither the type of the list nor its number of items is given, in
+* case one of them is not given for a list with no items.
+program define _sqldta_dlg_checkopen
+	version 16
+	if "`.sqldta_dlg.ls_column.objtype'`.sqldta_dlg.ls_column.arrnels'" == "" exit 4020
+end
+
+
 * Returns r(value), the value of a control of the dialog, such as
 * main.cb_server
 program define _sqldta_dlg_value, rclass
@@ -698,18 +766,11 @@ end
 * The items are replaced as dynamic_list_control does it, in the control and
 * in the LIST named by its contents() together, but without that class's
 * setList, which ends with setvalue "", and setvalue "" on a LISTBOX stops
-* with error 111 (trace of 19 Oct 2026).
+* with error 111 (trace of 19 Oct 2026). The dialog may have been closed, even
+* while a long list is being filled, so a failure is shown only if it is open.
 program define _sqldta_dlg_setlist, rclass
 	version 16
 	args control items cur keep pref first
-
-	local lname `.sqldta_dlg.`control'.contents'
-	.sqldta_dlg.`lname'.Arrdropall
-	.sqldta_dlg.`control'.clearlist
-	foreach item of local items {
-		.sqldta_dlg.`control'.additem `"`item'"'
-		.sqldta_dlg.`lname'.Arrpush `"`item'"'
-	}
 
 	local value
 	if `"`cur'"' != "" {
@@ -721,8 +782,24 @@ program define _sqldta_dlg_setlist, rclass
 		}
 	}
 	if `"`value'"' == "" & "`first'" == "1" gettoken value : items
-	if `"`value'"' != "" {
-		.sqldta_dlg.`control'.setvalue `"`value'"'
+
+	capture {
+		local lname `.sqldta_dlg.`control'.contents'
+		.sqldta_dlg.`lname'.Arrdropall
+		.sqldta_dlg.`control'.clearlist
+		foreach item of local items {
+			.sqldta_dlg.`control'.additem `"`item'"'
+			.sqldta_dlg.`lname'.Arrpush `"`item'"'
+		}
+		if `"`value'"' != "" {
+			.sqldta_dlg.`control'.setvalue `"`value'"'
+		}
+	}
+	local rc = _rc
+	if `rc' {
+		_sqldta_dlg_checkopen
+		display as error "sqldta_dlg: the list `control' could not be filled"
+		exit `rc'
 	}
 	return local value `"`value'"'
 end
@@ -773,11 +850,12 @@ string scalar _sqldta_dlg_names(string colvector s)
 // only the start of a long description: the number of rows and of columns,
 // the linked tables, whether the label table was found, then the data label
 // and the DatasetDescription paragraph of PropertyCode 1, and last the
-// columns left out. Dataset notes are not shown (the maintainer's choice of
-// 28 Oct 2026). Each part ends with a full stop.
+// columns left out. A paragraph that is a linked table's, because the table
+// itself has none, is introduced as such. Dataset notes are not shown (the
+// maintainer's choice of 28 Oct 2026). Each part ends with a full stop.
 string scalar _sqldta_dlg_text()
 {
-	string scalar t, status
+	string scalar t, status, d
 	real scalar rows, k
 
 	rows = strtoreal(st_local("rows"))
@@ -789,8 +867,10 @@ string scalar _sqldta_dlg_text()
 	else if (status == "failed") t = _sqldta_dlg_sentence(t, "The label table could not be read, so there is no description")
 	else {
 		t = _sqldta_dlg_sentence(t, st_local("datalabel"))
-		if (st_local("description") != "") t = _sqldta_dlg_sentence(t, st_local("description"))
-		else t = _sqldta_dlg_sentence(t, "No dataset description available")
+		d = st_local("description")
+		if (d == "") d = "No dataset description available"
+		else if (anyof(tokens(st_local("links")), st_local("desctable"))) d = "Description of the linked table " + st_local("desctable") + ": " + d
+		t = _sqldta_dlg_sentence(t, d)
 	}
 	if (st_local("dropped") != "") t = _sqldta_dlg_sentence(t, "Columns left out: " + st_local("dropped"))
 	return(t)

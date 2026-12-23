@@ -1,4 +1,4 @@
-*! version 1.3.0 28oct2026
+*! version 1.4.0 23dec2026
 program define sqldta, rclass
 	version 16
 
@@ -317,6 +317,7 @@ program define sqldta, rclass
 	* Labels
 	local status none
 	local description
+	local desctable
 	foreach s in vallabels varlabels formats varnotes dtanotes skipped {
 		local n_`s' 0
 	}
@@ -331,6 +332,7 @@ program define sqldta, rclass
 				"`types'" "`lall'" `oldlayout'
 			local status `r(status)'
 			mata: st_local("description", st_global("r(description)"))
+			local desctable `"`r(desctable)'"'
 			if "`status'" == "applied" {
 				foreach s in vallabels varlabels formats varnotes dtanotes skipped {
 					local n_`s' = r(n_`s')
@@ -365,6 +367,7 @@ program define sqldta, rclass
 	display as text `"(`msg')"'
 
 	return local settings `"`settings'"'
+	return local desctable `"`desctable'"'
 	return local description `"`macval(description)'"'
 	return local datetimes = cond(`dttext', "text", "number")
 	return local unicode `unicols'
@@ -497,9 +500,11 @@ end
 * Checks for the label table and its columns, and reads its Link rows for the
 * table dataset in the schema defschema. Stops on a failed query, because a
 * missed link would load the data only in part. A linked table named without a
-* schema is in defschema too. fbschema and fbtable, when given, name a label
-* table of the predecessor's layout, whose rows are filed by the table's name
-* alone, which is read when the label table is not found; the same query
+* schema is in defschema too. The linked tables are in the order of the
+* PropertyCode of their Link rows, where it is a number; the others follow in
+* the order of their PropertyText. fbschema and fbtable, when given, name a
+* label table of the predecessor's layout, whose rows are filed by the table's
+* name alone, which is read when the label table is not found; the same query
 * checks both, so that the fallback costs no query of its own. Returns
 * r(found), r(old) (1 when the fallback is read), r(missing) (the columns of
 * the layout that the label table read lacks, separated by commas; no Link
@@ -576,11 +581,13 @@ program define _sqldta_meta, rclass
 	* an index on a varchar column cannot serve a comparison with N'...'
 	if `old' {
 		local sql SELECT DISTINCT LTRIM(RTRIM(CAST(VarName AS nvarchar(128)))) AS ColumnName, ///
+			LTRIM(RTRIM(CAST(DataCode AS nvarchar(50)))) AS PropertyCode, ///
 			LTRIM(RTRIM(CAST(LabelName AS nvarchar(300)))) AS PropertyText ///
 			FROM `qtable' WHERE Dataset = '`dslit'' AND LabelType = 'Link' ORDER BY PropertyText
 	}
 	else {
 		local sql SELECT DISTINCT LTRIM(RTRIM(CAST(ColumnName AS nvarchar(128)))) AS ColumnName, ///
+			LTRIM(RTRIM(CAST(PropertyCode AS nvarchar(50)))) AS PropertyCode, ///
 			LTRIM(RTRIM(CAST(PropertyText AS nvarchar(300)))) AS PropertyText ///
 			FROM `qtable' WHERE TableSchema = N'`sclit'' AND TableName = N'`dslit'' ///
 			AND PropertyType = N'Link' ORDER BY PropertyText
@@ -591,7 +598,19 @@ program define _sqldta_meta, rclass
 		exit `rc'
 	}
 
-	frame `f': local n = _N
+	* Missing codes sort last, so rows without a number keep the order of the
+	* query after those with one
+	frame `f' {
+		local n = _N
+		if `n' > 0 {
+			tempvar row code
+			quietly generate long `row' = _n
+			quietly generate double `code' = real(PropertyCode)
+			sort `code' `row'
+		}
+	}
+	local nlinks 0
+	local listed
 	local keys
 	local schemas
 	local tables
@@ -617,11 +636,17 @@ program define _sqldta_meta, rclass
 			display as error `"sqldta: the Link row "`name'" must name the linked table as table or schema.table, without spaces"'
 			exit 459
 		}
+		* A link given twice, under two numbers or with and without the schema,
+		* is followed once, at the first of its places
+		local id = ustrlower(`"`k'=`s'.`t'"')
+		if `: list id in listed' continue
+		local listed `listed' `id'
+		local ++nlinks
 		local keys `keys' `k'
 		local schemas `schemas' `s'
 		local tables `tables' `t'
 	}
-	return scalar nlinks = `n'
+	return scalar nlinks = `nlinks'
 	return local keys `keys'
 	return local schemas `schemas'
 	return local tables `tables'
@@ -1167,10 +1192,13 @@ end
 
 * Fetches the label rows of the table dataset in the schema dschema and of its
 * linked tables, the tables ltables in the schemas lschemas, each filed under
-* its own schema and name, and applies them to the target frame. old is 1 for
-* a label table of the predecessor's layout, whose rows are filed by the
-* table's name alone. Returns r(status) (applied or failed), r(description)
-* and, when applied, the counts from _sqldta_apply.
+* its own schema and name, and applies them to the target frame. Where more
+* than one of the tables has a row for the same thing, such as the data label,
+* the first table's is kept: the main table's, then those of the linked tables
+* in order. old is 1 for a label table of the predecessor's layout, whose rows
+* are filed by the table's name alone. Returns r(status) (applied or failed),
+* r(description), r(desctable) and, when applied, the counts from
+* _sqldta_apply.
 program define _sqldta_labels, rclass
 	version 16
 	args target server database schema table dschema dataset lschemas ltables types allcols old
@@ -1179,10 +1207,12 @@ program define _sqldta_labels, rclass
 	local qtable `"`r(qname)'"'
 	local object `schema'.`table'
 
-	* The rows of each table, by its schema and name
+	* The rows of each table, by its schema and name, and the number of the
+	* table: 0 for the main table, 1 for the first linked table, and so on
 	local tables
-	local n : word count `ltables'
-	forvalues i = 0/`n' {
+	local order
+	local nlinks : word count `ltables'
+	forvalues i = 0/`nlinks' {
 		if `i' == 0 {
 			local s `"`dschema'"'
 			local t `"`dataset'"'
@@ -1193,13 +1223,16 @@ program define _sqldta_labels, rclass
 		}
 		local s : subinstr local s "'" "''", all
 		local t : subinstr local t "'" "''", all
+		if `old' local filed Dataset = '`t''
+		else local filed (TableSchema = N'`s'' AND TableName = N'`t'')
 		if `i' > 0 local tables `tables' OR
-		if `old' local tables `tables' Dataset = '`t''
-		else local tables `tables' (TableSchema = N'`s'' AND TableName = N'`t'')
+		local tables `tables' `filed'
+		local order `order' WHEN `filed' THEN `i'
 	}
 
-	* One query for all requested label types. Format and DataLabel, the
-	* names of VariableFormat and DatasetLabel in sqldta 1.0.0, are read as
+	* One query for all requested label types, and for the DatasetDescription
+	* rows, which are not applied to the data (below). Format and DataLabel,
+	* the names of VariableFormat and DatasetLabel in sqldta 1.0.0, are read as
 	* well, so that label tables made for it keep working. A label table of
 	* the predecessor's layout may hold its types as well as these, and they
 	* are read as these: Opt, Var, NoteVar, NoteDta and DtaLabel. Its rows are
@@ -1214,7 +1247,7 @@ program define _sqldta_labels, rclass
 		local alt_DatasetLabel DataLabel DtaLabel
 	}
 	local where
-	foreach t of local types {
+	foreach t in `types' DatasetDescription {
 		foreach w in `t' `alt_`t'' {
 			if `"`where'"' != "" local where `where' OR
 			if `old' local where `where' LabelType = '`w''
@@ -1222,35 +1255,34 @@ program define _sqldta_labels, rclass
 		}
 	}
 
-	* The DatasetDescription rows of the table loaded, but not of its linked
-	* tables, come in the same query. They are not applied to the data: the
-	* text of the one whose PropertyCode is 1 is returned in r(description),
-	* which the dialog shows.
-	local s : subinstr local dschema "'" "''", all
-	local t : subinstr local dataset "'" "''", all
-	if `old' local desc Dataset = '`t'' AND LabelType = 'DatasetDescription'
-	else local desc TableSchema = N'`s'' AND TableName = N'`t'' AND PropertyType = N'DatasetDescription'
-
 	if `old' {
-		local sql SELECT DISTINCT ///
-			LTRIM(RTRIM(CAST(VarName AS nvarchar(128)))) AS ColumnName, ///
+		local list LTRIM(RTRIM(CAST(VarName AS nvarchar(128)))) AS ColumnName, ///
 			LTRIM(RTRIM(CAST(CASE LabelType WHEN N'Opt' THEN N'ValueLabel' ///
 				WHEN N'Var' THEN N'VariableLabel' WHEN N'NoteVar' THEN N'VariableNote' ///
 				WHEN N'NoteDta' THEN N'DatasetNote' WHEN N'DtaLabel' THEN N'DatasetLabel' ///
 				ELSE LabelType END AS nvarchar(128)))) AS PropertyType, ///
 			LTRIM(RTRIM(CAST(DataCode AS nvarchar(50)))) AS PropertyCode, ///
-			CAST(LabelName AS nvarchar(max)) AS PropertyText ///
-			FROM `qtable' ///
-			WHERE DATALENGTH(LabelName) > 0 AND (((`tables') AND (`where')) OR (`desc'))
+			CAST(LabelName AS nvarchar(max)) AS PropertyText
+		local text LabelName
 	}
 	else {
-		local sql SELECT DISTINCT ///
-			LTRIM(RTRIM(CAST(ColumnName AS nvarchar(128)))) AS ColumnName, ///
+		local list LTRIM(RTRIM(CAST(ColumnName AS nvarchar(128)))) AS ColumnName, ///
 			LTRIM(RTRIM(CAST(PropertyType AS nvarchar(128)))) AS PropertyType, ///
 			LTRIM(RTRIM(CAST(PropertyCode AS nvarchar(50)))) AS PropertyCode, ///
-			CAST(PropertyText AS nvarchar(max)) AS PropertyText ///
-			FROM `qtable' ///
-			WHERE DATALENGTH(PropertyText) > 0 AND (((`tables') AND (`where')) OR (`desc'))
+			CAST(PropertyText AS nvarchar(max)) AS PropertyText
+		local text PropertyText
+	}
+	local from FROM `qtable' WHERE DATALENGTH(`text') > 0 AND (`tables') AND (`where')
+
+	* A row that is the same under two of the tables, such as the label of the
+	* key, comes once, as the first of them has it: the server's comparison
+	* may ignore case, so the two can still differ in that
+	if `nlinks' == 0 local sql SELECT DISTINCT `list', 0 AS TableOrder `from'
+	else {
+		local sql SELECT ColumnName, PropertyType, PropertyCode, PropertyText, TableOrder ///
+			FROM (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY ColumnName, PropertyType, ///
+				PropertyCode, PropertyText ORDER BY TableOrder) AS n ///
+				FROM (SELECT `list', CASE `order' END AS TableOrder `from') AS r) AS s WHERE n = 1
 	}
 
 	tempname f
@@ -1262,8 +1294,12 @@ program define _sqldta_labels, rclass
 		exit
 	}
 
-	* The DatasetDescription rows are taken out before the others are applied
+	* The DatasetDescription rows are taken out before the others are applied.
+	* The text of the one whose PropertyCode is 1, of the first table that has
+	* one, is returned in r(description), which the dialog shows, and the table
+	* in r(desctable).
 	local description
+	local descorder
 	frame `f': local n = _N
 	if `n' > 0 {
 		frame `f' {
@@ -1275,23 +1311,31 @@ program define _sqldta_labels, rclass
 		}
 	}
 	return local description `"`macval(description)'"'
+	if "`descorder'" == "0" return local desctable `"`dschema'.`dataset'"'
+	else if "`descorder'" != "" {
+		return local desctable `: word `descorder' of `lschemas''.`: word `descorder' of `ltables''
+	}
 
 	if `n' > 0 {
-		* Notes that have a PropertyCode come first, in PropertyCode order:
-		* numeric if every code of that variable's notes is a number, otherwise
-		* as text. Notes without a PropertyCode follow in the order SQL Server
-		* returned them.
+		* Notes are applied table by table, the main table's first. Among those
+		* of one table, notes that have a PropertyCode come first, in
+		* PropertyCode order: numeric if every code of that variable's notes is
+		* a number, otherwise as text. Notes without a PropertyCode follow in
+		* the order SQL Server returned them. Rows of the other types are
+		* applied from the last linked table to the main table, because each
+		* replaces an earlier one for the same thing.
 		frame `f' {
-			tempvar row note grp nocode allnum k1 k2
+			tempvar row note grp ord nocode allnum k1 k2
 			quietly generate long `row' = _n
 			quietly generate byte `note' = inlist(ustrlower(PropertyType), "variablenote", "datasetnote")
 			quietly generate `grp' = cond(ustrlower(PropertyType) == "variablenote", ustrlower(ColumnName), "")
+			quietly generate long `ord' = cond(`note', TableOrder, -TableOrder)
 			quietly generate byte `nocode' = PropertyCode == ""
 			quietly generate double `k1' = real(PropertyCode)
-			quietly bysort `note' `grp': egen byte `allnum' = min(`k1' < . | `nocode')
+			quietly bysort `note' `grp' `ord': egen byte `allnum' = min(`k1' < . | `nocode')
 			quietly replace `k1' = . if !`allnum'
 			quietly generate `k2' = cond(`allnum', "", PropertyCode)
-			sort `note' `grp' `nocode' `k1' `k2' `row'
+			sort `note' `grp' `ord' `nocode' `k1' `k2' `row'
 		}
 		_sqldta_apply `f' `target' "`allcols'"
 		return add
@@ -1486,23 +1530,28 @@ void _sqldta_present()
 {
 }
 
-// Sets the local description to the text of the first DatasetDescription row
-// of the current frame, marked by the variable isdesc, whose PropertyCode is
-// the number 1, or to "" if there is none
+// Of the DatasetDescription rows of the current frame, marked by the variable
+// isdesc, whose PropertyCode is the number 1, takes the first of the lowest
+// TableOrder, and sets the local description to its text and descorder to its
+// TableOrder; both are "" if there is none
 void _sqldta_desc(string scalar isdesc)
 {
-	real colvector d, c
+	real colvector d, c, o
 	string colvector x
-	real scalar i
+	real scalar i, first
 
 	st_local("description", "")
+	st_local("descorder", "")
 	d = st_data(., isdesc)
 	c = strtoreal(st_sdata(., "PropertyCode"))
+	o = st_data(., "TableOrder")
 	x = st_sdata(., "PropertyText")
+	first = .
 	for (i = 1; i <= rows(d); i++) {
-		if (d[i] == 1 & c[i] == 1) {
+		if (d[i] == 1 & c[i] == 1 & o[i] < first) {
+			first = o[i]
 			st_local("description", x[i])
-			return
+			st_local("descorder", strofreal(first))
 		}
 	}
 }
@@ -1527,7 +1576,9 @@ void _sqldta_desc(string scalar isdesc)
 // with one st_vlmodify() for each variable, the later of two rows with the
 // same code winning, as with label define, modify. Every other row is left in
 // locals for _sqldta_apply to run the earlier commands on, so that label
-// define decides on codes outside the range of a long.
+// define decides on codes outside the range of a long. Those commands run
+// after st_vlmodify(), so a row that follows one of them for the same variable
+// and code is left to them as well.
 void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lvars, string scalar strvars, string scalar allcols)
 {
 	string colvector ty, vn, dc, ln, texts
@@ -1536,7 +1587,7 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 	string scalar t, v, lv, x, cur, bad1, bad2
 	real colvector codes
 	real scalar i, j, m, n, k, nskip, code, safe
-	transmorphic scalar A, S, C, Q, N
+	transmorphic scalar A, S, C, Q, N, U
 
 	ty = ustrlower(st_sdata(., "PropertyType"))
 	vn = st_sdata(., "ColumnName")
@@ -1556,9 +1607,11 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 	for (i = 1; i <= cols(AC); i++) asarray(C, AC[i], 1)
 
 	// Q holds the text of each (variable, code) and N the ValueLabel rows of
-	// each variable that are set here
+	// each variable that are set here; U holds each (variable, code) left to
+	// label define
 	Q = asarray_create("string", 2)
 	N = asarray_create()
+	U = asarray_create("string", 2)
 	sets = J(1, 0, "")
 	bad1 = char(34) + char(39)
 	bad2 = char(96) + char(34)
@@ -1589,6 +1642,7 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 			safe = code >= c("minlong") & code <= c("maxlong") & strlen(ln[i]) <= 32000
 			safe = safe & !strpos(ln[i], bad1) & !strpos(ln[i], bad2)
 			safe = safe & !strpos(ln[i], char(10)) & !strpos(ln[i], char(13))
+			safe = safe & !asarray_contains(U, (v, x))
 			if (safe) {
 				if (!asarray_contains(N, v)) {
 					asarray(N, v, 0)
@@ -1598,6 +1652,7 @@ void _sqldta_lblprep(string scalar target, string scalar vars, string scalar lva
 				asarray(N, v, asarray(N, v) + 1)
 				continue
 			}
+			asarray(U, (v, x), 1)
 		}
 		else if (t != "variablelabel" & t != "variableformat" & t != "datasetlabel" & t != "variablenote" & t != "datasetnote") {
 			nskip++
